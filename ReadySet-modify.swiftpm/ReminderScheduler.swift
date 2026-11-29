@@ -26,7 +26,7 @@ enum ReminderScheduler {
         
         // 3. 앞으로 울릴 알림 목록 만들기 (가까운 순서)
         var plans: [(shift: Shift, minutes: Int, fireDate: Date)] = []
-        for shift in shifts {
+        for shift in shifts where !shift.remindersOff {
             for minutes in settings.reminderMinutesBefore {
                 let fireDate = shift.start.addingTimeInterval(-Double(minutes) * 60)
                 if fireDate > now {

@@ -40,12 +40,16 @@ final class ShiftRecord {
     var start: Date
     var end: Date
     var workplace: WorkplaceRecord?    // 이 근무의 직장 (연결)
+    var wakeUpAlarmOff: Bool = false   // 이 근무만 기상 알람 끔
+    var remindersOff: Bool = false     // 이 근무만 리마인더 끔
     
     init(from shift: Shift, workplace: WorkplaceRecord?) {
         self.id = shift.id
         self.start = shift.start
         self.end = shift.end
         self.workplace = workplace
+        self.wakeUpAlarmOff = shift.wakeUpAlarmOff
+        self.remindersOff = shift.remindersOff
     }
 }
 

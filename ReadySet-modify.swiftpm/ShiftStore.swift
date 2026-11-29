@@ -42,7 +42,9 @@ final class ShiftStore: ObservableObject {
             .map { Workplace(record: $0) }
         self.shifts = shiftRecords.compactMap { record in
             guard let workplace = record.workplace else { return nil }
-            return Shift(id: record.id, workplace: Workplace(record: workplace), start: record.start, end: record.end)
+            return Shift(id: record.id, workplace: Workplace(record: workplace),
+                         start: record.start, end: record.end,
+                         wakeUpAlarmOff: record.wakeUpAlarmOff, remindersOff: record.remindersOff)
         }
         self.alarmSettings = Self.loadAlarmSettings()
         
@@ -51,7 +53,7 @@ final class ShiftStore: ObservableObject {
     
     /// 실제 앱용: 기기 저장소를 열고, 실패하면 메모리 저장소로 대신 시작
     static func persistent() -> ShiftStore {
-            NotificationDelegate.shared.activate()
+        NotificationDelegate.shared.activate()
         do {
             let container = try ModelContainer(for: WorkplaceRecord.self, ShiftRecord.self)
             return ShiftStore(container: container)
@@ -156,6 +158,29 @@ final class ShiftStore: ObservableObject {
             record.start = shift.start
             record.end = shift.end
             record.workplace = workplaceRecord(shift.workplace.id)
+            record.wakeUpAlarmOff = shift.wakeUpAlarmOff
+            record.remindersOff = shift.remindersOff
+        }
+        persist()
+    }
+    
+    /// 이 근무만 기상 알람 켜기/끄기 (Home의 NEXT SHIFT 카드)
+    func setWakeUpAlarm(isOn: Bool, for shiftID: UUID) {
+        changeAlarmFlags(of: shiftID) { $0.wakeUpAlarmOff = !isOn }
+    }
+    
+    /// 이 근무만 리마인더 켜기/끄기 (Home의 NEXT SHIFT 카드)
+    func setReminders(isOn: Bool, for shiftID: UUID) {
+        changeAlarmFlags(of: shiftID) { $0.remindersOff = !isOn }
+    }
+    
+    /// 근무 하나의 알람 설정을 바꾸고 저장 → 알람·리마인더 다시 예약
+    private func changeAlarmFlags(of shiftID: UUID, change: (inout Shift) -> Void) {
+        guard let index = shifts.firstIndex(where: { $0.id == shiftID }) else { return }
+        change(&shifts[index])
+        if let record = shiftRecord(shiftID) {
+            record.wakeUpAlarmOff = shifts[index].wakeUpAlarmOff
+            record.remindersOff = shifts[index].remindersOff
         }
         persist()
     }

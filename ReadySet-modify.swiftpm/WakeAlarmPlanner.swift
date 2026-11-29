@@ -25,6 +25,7 @@ enum WakeAlarmPlanner {
         for (index, shift) in sorted.enumerated() {
             let wakeTime = shift.start.addingTimeInterval(-Double(settings.wakeUpMinutesBefore) * 60)
             guard wakeTime > now, wakeTime <= horizon else { continue }
+            if shift.wakeUpAlarmOff { continue }        // 이 근무만 알람 끔
             
             // 이 근무보다 앞선 근무 중 가장 늦게 끝나는 시각
             if let previousEnd = sorted[..<index].map(\.end).max(),
