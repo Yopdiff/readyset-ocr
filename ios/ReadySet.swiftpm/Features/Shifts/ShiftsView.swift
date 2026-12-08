@@ -51,10 +51,12 @@ struct ShiftsView: View {
 
 #Preview("Calendar") {
     ShiftsView(shifts: SampleData.shifts, mode: .constant(.calendar), selectedDate: .constant(.now))
-        .environmentObject(ShiftStore.sample)     
+        .environmentObject(ShiftStore.sample)
+        .environmentObject(TutorialController())   // 근무를 누르면 열리는 ShiftFormView가 필요해요
 }
 
 #Preview("List") {
     ShiftsView(shifts: SampleData.shifts, mode: .constant(.list), selectedDate: .constant(.now))
-        .environmentObject(ShiftStore.sample)      
+        .environmentObject(ShiftStore.sample)
+        .environmentObject(TutorialController())
 }

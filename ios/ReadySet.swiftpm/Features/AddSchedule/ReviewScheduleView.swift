@@ -278,7 +278,8 @@ struct ReviewScheduleView: View {
                                  WorkplaceDialog(
                                     title: "Add New Workplace",
                                     saveTitle: "Save Workplace",
-                                    initialNameOnSchedule: confirmedLabel ?? result.matchedName ?? "",
+                                    initialNameOnSchedule: confirmedLabel ?? result.matchedName
+                                        ?? UserDefaults.standard.string(forKey: AppStorageKey.userName) ?? "",
                                     onSave: { name, nameOnSchedule, closingMinutes in
                                         var workplace = store.addWorkplace(name: name, nameOnSchedule: nameOnSchedule)
                                         if closingMinutes != nil {
@@ -432,6 +433,12 @@ struct ReviewScheduleView: View {
         
         if closingChanged, let closingMinutes {
             setClosingTime(closingMinutes)
+        } else if closingChanged {
+            // 마감 시간을 지움 → 그 시간으로 채웠던 CL 근무는 다시 "끝나는 시간 필요" 상태로
+            for index in result.shifts.indices where closingFilledIDs.contains(result.shifts[index].id) {
+                result.shifts[index].end = nil
+            }
+            closingFilledIDs = []
         }
     }
     
@@ -452,16 +459,21 @@ struct ReviewScheduleView: View {
             return
         }
         
-        // 2) 직장을 안 골랐으면: 근무표 속 이름이 어느 직장에서 기억한 이름과 맞는지 확인 → 직장까지 자동 선택
+        // 2) 직장을 안 골랐으면: 근무표 속 이름이 어느 직장에서 기억한 이름과 맞는지 확인
+        //    맞는 직장이 딱 하나일 때만 자동 선택. 여러 직장에서 같은 이름을 쓰면(흔함) 근무는 찾되 직장은 사용자가 고르게
+        //    (잘못 고르면 그 직장의 마감 시간이 CL 근무에 들어가요)
         if selectedWorkplace == nil {
-            for workplace in store.workplaces where !workplace.aliases.isEmpty {
-                let found = schedule.extract(workplace.aliases)
-                if found.matchedName != nil, !found.isNameAmbiguous {
-                    selectedWorkplaceID = workplace.id
-                    result = found
-                    requiresNameChoice = false
-                    return
+            let matches = store.workplaces
+                .filter { !$0.aliases.isEmpty }
+                .map { (workplace: $0, found: schedule.extract($0.aliases)) }
+                .filter { $0.found.matchedName != nil && !$0.found.isNameAmbiguous }
+            if let first = matches.first {
+                if matches.count == 1 {
+                    selectedWorkplaceID = first.workplace.id
                 }
+                result = first.found
+                requiresNameChoice = false
+                return
             }
         }
         

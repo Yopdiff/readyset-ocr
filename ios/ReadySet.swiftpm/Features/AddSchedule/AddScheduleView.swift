@@ -140,7 +140,9 @@ struct AddScheduleView: View {
     }
     
     private func openManualEntry() {
-        tutorial.advance(fromAny: [.choosePhoto, .findShifts], to: .manualEntry)
+        // Review에서 "Change photo"로 돌아온 뒤 직접 입력해도 튜토리얼이 이어지게 Review 단계도 포함
+        tutorial.advance(fromAny: [.choosePhoto, .findShifts, .reviewWorkplace, .reviewName, .reviewShifts, .reviewSave],
+                         to: .manualEntry)
         isShowingManualEntry = true
     }
     

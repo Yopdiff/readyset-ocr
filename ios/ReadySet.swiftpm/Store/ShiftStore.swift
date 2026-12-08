@@ -13,6 +13,9 @@ final class ShiftStore: ObservableObject {
     /// 기기 저장소를 열지 못해서 임시(메모리) 저장소로 돌고 있는지.
     /// 이때는 저장도 안 되고 알람·리마인더도 예약되지 않아요 → 화면에서 알려 줘야 해요.
     @Published private(set) var isUsingTemporaryStorage = false
+    /// 알람(AlarmKit)·알림 권한 상태: 거절됐으면 화면에서 알려 줘요 (조용히 안 울리면 안 되니까)
+    @Published private(set) var alarmAccess: AccessState = .unknown
+    @Published private(set) var reminderAccess: AccessState = .unknown
 
     private let container: ModelContainer?                    // nil이면 저장 안 함 (프리뷰용)
     private var context: ModelContext? { container?.mainContext }
@@ -76,9 +79,14 @@ final class ShiftStore: ObservableObject {
     // MARK: - 이름
     
     /// 처음 보는 근무표에서 "추천"할 때 쓸 기본 이름들
+    /// 온보딩에서 입력한 이름도 함께 써요 (직장을 아직 하나도 안 만든 첫 사용 때 특히 필요)
     func suggestionNames(for workplace: Workplace?) -> [String] {
-        let names = workplace.map { [$0.nameOnSchedule] } ?? workplaces.map(\.nameOnSchedule)
-        return names.filter { !$0.isEmpty }
+        var names = workplace.map { [$0.nameOnSchedule] } ?? workplaces.map(\.nameOnSchedule)
+        names.append(UserDefaults.standard.string(forKey: AppStorageKey.userName) ?? "")
+        var seen = Set<String>()
+        return names
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
     }
     
     /// Review에서 확인된 이름표를 직장에 기억 (이미 있으면 건너뜀)
@@ -289,8 +297,10 @@ final class ShiftStore: ObservableObject {
         syncTask = Task { [weak self] in
             await previous?.value
             guard let self else { return }
-            await ReminderScheduler.sync(shifts: self.shifts, settings: self.alarmSettings)
-            await WakeAlarmSync.sync(shifts: self.shifts, settings: self.alarmSettings)
+            let reminders = await ReminderScheduler.sync(shifts: self.shifts, settings: self.alarmSettings)
+            let alarms = await WakeAlarmSync.sync(shifts: self.shifts, settings: self.alarmSettings)
+            self.reminderAccess = reminders
+            self.alarmAccess = alarms
         }
     }
 }

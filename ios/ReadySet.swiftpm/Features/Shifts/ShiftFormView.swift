@@ -18,6 +18,8 @@ struct ShiftFormView: View {
     @State private var day: Date
     @State private var startTime: Date
     @State private var endTime: Date
+    @State private var isWakeUpAlarmOn: Bool        // 이 근무만 기상 알람 켜기/끄기
+    @State private var areRemindersOn: Bool         // 이 근무만 리마인더 켜기/끄기
     
     @State private var isShowingNewWorkplace = false
     @State private var isEditingWorkplace = false
@@ -35,11 +37,15 @@ struct ShiftFormView: View {
             _day = State(initialValue: start)
             _startTime = State(initialValue: start)
             _endTime = State(initialValue: start.addingTimeInterval(8 * 60 * 60))
+            _isWakeUpAlarmOn = State(initialValue: true)
+            _areRemindersOn = State(initialValue: true)
         case .edit(let shift):
             _workplaceID = State(initialValue: shift.workplace.id)
             _day = State(initialValue: shift.start)
             _startTime = State(initialValue: shift.start)
             _endTime = State(initialValue: shift.end)
+            _isWakeUpAlarmOn = State(initialValue: !shift.wakeUpAlarmOff)
+            _areRemindersOn = State(initialValue: !shift.remindersOff)
         }
     }
     
@@ -150,14 +156,25 @@ struct ShiftFormView: View {
                         Text(isOvernight
                              ? "\(TextFormat.duration(from: startDate, to: endDate)) shift · Ends the next day, \(endDate.shortDayText)."
                              : "\(TextFormat.duration(from: startDate, to: endDate)) shift")
-                        if originalShift?.wakeUpAlarmOff == true {
-                            Text("Wake-up alarm is off for this shift.")
-                        } else if let wakeUpTime {
-                            Text("Wake-up alarm: \(wakeUpTime.relativeDayTimeText(now: startDate))")
-                        } else {
-                            Text("No wake-up alarm for this shift.")
-                        }
                     }
+                }
+            }
+            
+            // 이 근무만 알람·리마인더 끄기 (Home 카드의 스위치와 같은 값)
+            Section {
+                Toggle("Wake-up alarm", isOn: $isWakeUpAlarmOn)
+                if store.alarmSettings.remindersEnabled {
+                    Toggle("Shift reminders", isOn: $areRemindersOn)
+                }
+            } header: {
+                Text("This shift")
+            } footer: {
+                if !isWakeUpAlarmOn {
+                    Text("The wake-up alarm is off for this shift.")
+                } else if let wakeUpTime {
+                    Text("Wake-up alarm: \(wakeUpTime.relativeDayTimeText(now: startDate)).")
+                } else {
+                    Text("No wake-up alarm: it would ring while you're still at an earlier shift, or the time has passed.")
                 }
             }
             
@@ -263,7 +280,8 @@ struct ShiftFormView: View {
         
         switch mode {
         case .add:
-            let shift = Shift(workplace: workplace, start: startDate, end: endDate)
+            let shift = Shift(workplace: workplace, start: startDate, end: endDate,
+                              wakeUpAlarmOff: !isWakeUpAlarmOn, remindersOff: !areRemindersOn)
             if store.addShifts([shift]) == 0 {       // 0개 추가 = 이미 있는 근무
                 isShowingDuplicateAlert = true
                 return
@@ -273,6 +291,8 @@ struct ShiftFormView: View {
             updated.workplace = workplace
             updated.start = startDate
             updated.end = endDate
+            updated.wakeUpAlarmOff = !isWakeUpAlarmOn
+            updated.remindersOff = !areRemindersOn
             if store.isDuplicate(updated) {
                 isShowingDuplicateAlert = true
                 return

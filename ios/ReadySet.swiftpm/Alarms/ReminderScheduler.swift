@@ -10,7 +10,10 @@ enum ReminderScheduler {
     /// iPhone 한도(64개)보다 조금 적게
     private static let maxPending = 60
     
-    static func sync(shifts: [Shift], settings: AlarmSettings, now: Date = .now) async {
+    /// 리마인더를 다시 예약하고, 알림 권한 상태를 돌려줘요.
+    /// 보낼 리마인더가 처음 생겼을 때 알림 권한을 물어봐요 (튜토리얼을 건너뛰어도 리마인더가 오게).
+    @discardableResult
+    static func sync(shifts: [Shift], settings: AlarmSettings, now: Date = .now) async -> AccessState {
         let center = UNUserNotificationCenter.current()
         
         // 1. 예전에 예약한 리마인더 전부 지우기
@@ -18,11 +21,10 @@ enum ReminderScheduler {
         let oldIDs = pending.map(\.identifier).filter { $0.hasPrefix(prefix) }
         center.removePendingNotificationRequests(withIdentifiers: oldIDs)
         
-        // 2. 리마인더가 꺼져 있거나 알림 권한이 없으면 여기서 끝
-        guard settings.remindersEnabled else { return }
-        let permission = await center.notificationSettings()
-        guard permission.authorizationStatus == .authorized
-                || permission.authorizationStatus == .provisional else { return }
+        var status = await center.notificationSettings().authorizationStatus
+        
+        // 2. 리마인더가 꺼져 있으면 여기서 끝
+        guard settings.remindersEnabled else { return access(status) }
         
         // 3. 앞으로 울릴 알림 목록 만들기 (가까운 순서)
         var plans: [(shift: Shift, minutes: Int, fireDate: Date)] = []
@@ -36,22 +38,39 @@ enum ReminderScheduler {
         }
         plans.sort { $0.fireDate < $1.fireDate }
         
-        // 4. 60개까지만 예약
+        // 4. 권한: 보낼 리마인더가 있을 때 처음 물어보기. 허용되지 않았으면 여기서 끝
+        if status == .notDetermined, !plans.isEmpty {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+            status = await center.notificationSettings().authorizationStatus
+        }
+        guard status == .authorized || status == .provisional else { return access(status) }
+        
+        // 5. 60개까지만 예약
         for plan in plans.prefix(maxPending) {
             let content = UNMutableNotificationContent()
             content.title = "Upcoming shift"
             content.body = message(for: plan.shift, minutes: plan.minutes)
             content.sound = .default
             
-            let components = Calendar.current.dateComponents(
-                [.year, .month, .day, .hour, .minute], from: plan.fireDate)
-            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+            // "지금부터 몇 초 뒤"로 예약: 시간대를 바꿔도 근무 시작 기준으로 정확히 울려요
+            // (날짜·시각으로 예약하면 시간대가 바뀌었을 때 엉뚱한 시각에 울려요)
+            let trigger = UNTimeIntervalNotificationTrigger(
+                timeInterval: max(1, plan.fireDate.timeIntervalSince(now)), repeats: false)
             
             let request = UNNotificationRequest(
                 identifier: "\(prefix)\(plan.shift.id)-\(plan.minutes)",
                 content: content,
                 trigger: trigger)
             try? await center.add(request)
+        }
+        return .allowed
+    }
+    
+    private static func access(_ status: UNAuthorizationStatus) -> AccessState {
+        switch status {
+        case .authorized, .provisional, .ephemeral: .allowed
+        case .denied: .denied
+        default: .unknown
         }
     }
     
