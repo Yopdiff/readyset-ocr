@@ -22,6 +22,8 @@ enum ParserScript {
   'use strict';
 
   const NAME_THRESHOLD = 0.75;
+  // At or above this a name counts as the user's without asking. "J. Park" / "Park, J." (0.97) still do.
+  const CONFIDENT_SCORE = 0.965;
 
   // ------------------------------------------------------------------ names
   const letters = (s) => s.toLowerCase().replace(/[^\p{L}]/gu, '');
@@ -164,6 +166,33 @@ enum ParserScript {
     };
   }
 
+  /**
+   * Every shift in a cell: a split shift ("11-2 5-9", "8-12, 1-5") gives two.
+   * Returns [] when the cell holds no shift (day off, empty, unreadable).
+   */
+  function parseShifts(raw, codes, hint24) {
+    const first = parseShift(raw, codes, hint24);
+    if (first.kind !== 'shift') return [];
+    if (first.code) return [first];
+    const text = fixSeparators(String(raw).replace(NOISE, ''));
+    const all = [];
+    const re = new RegExp(TIME_RANGE.source, 'gi');
+    let m;
+    const toMin = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+    while ((m = re.exec(text))) {
+      const r = parseShift(m[0], null, hint24);
+      if (r.kind !== 'shift') continue;
+      const prev = all[all.length - 1];
+      // later halves come after the earlier ones: "11-2 5-9" is 5 PM, not 5 AM (only when AM/PM was guessed)
+      if (prev && r.assumed && prev.end && toMin(r.start) < toMin(prev.end)) {
+        const s = toMin(r.start) + 720, e = r.end === null ? null : toMin(r.end) + 720;
+        Object.assign(r, { start: hhmm(s), end: e === null ? null : hhmm(e), overnight: e !== null && e % 1440 <= s % 1440 });
+      }
+      all.push(r);
+    }
+    return all.length > 1 ? all : [first];
+  }
+
   // ------------------------------------------------------------------ dates
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   const MONTH_RE = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
@@ -197,6 +226,22 @@ enum ParserScript {
     return best;
   }
 
+  /** True if this day exists in that month and year (no Feb 30, no Nov 31). */
+  const isRealDate = (y, month, day) => {
+    const d = new Date(y, month - 1, day);
+    return d.getFullYear() === y && d.getMonth() === month - 1 && d.getDate() === day;
+  };
+
+  /**
+   * Do these words sit close together, like one cell? A date such as "Oct 30" is written inside one
+   * column; "30" + "Oct" taken from two neighbouring columns ("Oct 30 | Oct 31") is not a date.
+   */
+  function wordsTouch(ws) {
+    const h = median(ws.map((w) => w.y1 - w.y0)) || 10;
+    for (let i = 1; i < ws.length; i++) if (ws[i].x0 - ws[i - 1].x1 > h * 1.5) return false;
+    return true;
+  }
+
   /** All dates on a line, each with the word range and x-extent it covers. */
   function findDates(line, ref) {
     const found = [];
@@ -210,8 +255,11 @@ enum ParserScript {
         if (found.some((f) => a <= f.b && b >= f.a)) continue;
         const wi0 = line.charWord[a], wi1 = line.charWord[b];
         const ws = line.words.slice(wi0, wi1 + 1);
+        if (!wordsTouch(ws)) { p.re.lastIndex = m.index + 1; continue; }   // retry from the next character
+        const year = pickYear(month, day, ref);
+        if (!isRealDate(year, month, day)) continue;
         const x0 = Math.min(...ws.map((w) => w.x0)), x1 = Math.max(...ws.map((w) => w.x1));
-        found.push({ date: iso(pickYear(month, day, ref), month, day), a, b, wi0, wi1, x0, x1, xc: (x0 + x1) / 2 });
+        found.push({ date: iso(year, month, day), a, b, wi0, wi1, x0, x1, xc: (x0 + x1) / 2 });
       }
     }
     return found.sort((p, q) => p.a - q.a);
@@ -328,12 +376,24 @@ enum ParserScript {
   }
 
   // ------------------------------------------------------------------ layouts
+  /**
+   * Does the schedule itself use a 24-hour clock (a time like 13:30)? If so, "5:30 - 11:00" in it is
+   * 24-hour too. Only the table's own cells count: a phone status-bar clock ("14:32") or a note
+   * elsewhere on the screenshot must not turn "9-5" into 9 AM – 5 AM.
+   */
+  function uses24h(cells) {
+    return cells.some((c) => /(?<![\d:])(1[3-9]|2[0-3]):[0-5]\d/.test(joinWords(c.words)));
+  }
+
   function pickMatch(candidates) {
     const sorted = [...candidates].sort((a, b) => b.score - a.score);
     const best = sorted[0];
     if (!best || best.score < NAME_THRESHOLD) return { match: null, ambiguous: false };
     const second = sorted[1];
-    const ambiguous = best.score < 0.9 || (!!second && second.score >= NAME_THRESHOLD && best.score - second.score < 0.1);
+    // Below CONFIDENT_SCORE the label only looks like the user's name ("Jamie Parks" for "Jamie Park"
+    // scores 0.90): it might be a coworker, so the user must confirm it.
+    const ambiguous = best.score < CONFIDENT_SCORE
+      || (!!second && second.score >= NAME_THRESHOLD && best.score - second.score < 0.1);
     return { match: best, ambiguous };
   }
 
@@ -342,10 +402,12 @@ enum ParserScript {
       const raw = joinWords(c.words);
       const r = parseShift(raw, codes, hint24);
       if (r.kind === 'shift') {
-        out.shifts.push({
-          date: c.date, start: r.start, end: r.end, overnight: r.overnight,
-          assumed: r.assumed, toClose: r.toClose, raw: raw.replace(NOISE, ''), conf: minConf(c.words),
-        });
+        for (const one of parseShifts(raw, codes, hint24)) {
+          out.shifts.push({
+            date: c.date, start: one.start, end: one.end, overnight: one.overnight,
+            assumed: one.assumed, toClose: one.toClose, raw: raw.replace(NOISE, ''), conf: minConf(c.words),
+          });
+        }
       } else if (r.kind === 'unknown') out.issues.push({ date: c.date, raw: r.raw });
     }
   }
@@ -365,7 +427,9 @@ enum ParserScript {
         const i = nearestIndex(centres, xc(w), spacing * 0.6);
         if (i >= 0) cells[i].words.push(w);
       }
-      const filled = cells.filter((c) => parseShift(joinWords(c.words), codes).kind !== 'empty').length;
+      // a row counts as part of the table only if a cell reads as a shift or a day off:
+      // a note under the table ("Jamie Park — call me pls") must not compete with the real row
+      const filled = cells.filter((c) => ['shift', 'off'].includes(parseShift(joinWords(c.words), codes).kind)).length;
       if (letters(label).length < 2) continue;
       rows.push({ label, score: scoreName(label, names), cells, filled, yc: l.yc });
     }
@@ -376,6 +440,18 @@ enum ParserScript {
     if (!ys.length) return [];
     const top = Math.min(...ys), bottom = Math.max(...ys);
     return rows.filter((r) => r.filled || (r.yc >= top && r.yc <= bottom));
+  }
+
+  /** The same person in several stacked tables is one candidate with all their cells (not two look-alikes). */
+  function mergeRows(rows) {
+    const byName = new Map();
+    for (const r of rows) {
+      const key = letters(r.label);
+      const seen = byName.get(key);
+      if (seen) seen.cells = seen.cells.concat(r.cells);
+      else byName.set(key, Object.assign({}, r, { cells: r.cells.slice() }));
+    }
+    return [...byName.values()];
   }
 
   function parseTransposed(lines, dateLines, names) {
@@ -420,12 +496,14 @@ enum ParserScript {
       const tries = [sameLine];
       for (let k = idx + 1; k <= idx + 2 && k < lines.length && !isDateLine.has(lines[k]); k++) tries.push(lines[k].words);
       for (const ws of tries) {
-        const r = parseShift(joinWords(ws), null, hint24);
-        if (r.kind === 'shift') {
-          out.shifts.push({
-            date: dl.d.date, start: r.start, end: r.end, overnight: r.overnight,
-            assumed: r.assumed, toClose: r.toClose, raw: joinWords(ws).replace(NOISE, ''), conf: minConf(ws),
-          });
+        const found = parseShifts(joinWords(ws), null, hint24);
+        if (found.length) {
+          for (const r of found) {
+            out.shifts.push({
+              date: dl.d.date, start: r.start, end: r.end, overnight: r.overnight,
+              assumed: r.assumed, toClose: r.toClose, raw: joinWords(ws).replace(NOISE, ''), conf: minConf(ws),
+            });
+          }
           break;
         }
       }
@@ -445,7 +523,6 @@ enum ParserScript {
     const { lines } = groupLines(words);
     const out = { layout: 'none', shifts: [], issues: [], match: null, ambiguous: false, candidates: [], needsName: false, datesAssumed: false };
 
-    const hint24 = words.some((w) => /(?<![\d:])(1[3-9]|2[0-3]):[0-5]\d/.test(w.text));
     const dated = lines.map((line) => ({ line, dates: findDates(line, ref) })).filter((x) => x.dates.length);
 
     const useSeries = (series) => {
@@ -457,18 +534,23 @@ enum ParserScript {
       return match;
     };
 
-    // grid: one line holds a row of dates
-    let header = dated.length ? dated.reduce((a, b) => (b.dates.length > a.dates.length ? b : a)) : null;
-    if (!header || header.dates.length < 3) {
+    // grid: a line holds a row of dates. A screenshot may stack several week tables, each with its own
+    // header row: every header reads the rows below it, up to the next header.
+    let headers = dated.filter((x) => x.dates.length >= 3).map((x) => ({ line: x.line, dates: x.dates }));
+    if (!headers.length) {
       // no dates in the header? try weekday names (SUN MON TUE ...) and date them from the chosen week
       const wk = findWeekdayHeader(lines, opts.weekOf || ref);
-      if (wk) { header = wk; out.datesAssumed = true; out.weekStart = wk.dates[0].date; }
+      if (wk) { headers = [wk]; out.datesAssumed = true; out.weekStart = wk.dates[0].date; }
     }
-    if (header && header.dates.length >= 3) {
+    if (headers.length) {
       out.layout = 'grid';
       const codes = findLegend(lines);
-      const match = useSeries(parseGrid(lines, header.line, header.dates, names, codes));
-      if (match) cellsToShifts(match.cells, codes, out, hint24);
+      const rows = mergeRows(headers.flatMap((h, i) => {
+        const nextY = i + 1 < headers.length ? headers[i + 1].line.yc : Infinity;
+        return parseGrid(lines.filter((l) => l.yc < nextY), h.line, h.dates, names, codes);
+      }));
+      const match = useSeries(rows);
+      if (match) cellsToShifts(match.cells, codes, out, uses24h(rows.flatMap((r) => r.cells)));
       return finish(out);
     }
     if (!dated.length) return out;
@@ -479,19 +561,23 @@ enum ParserScript {
     if (!dateLines.length) return out;
 
     // transposed: a date row carries several people's shifts
-    const multi = dateLines.some(({ line, d }) => {
+    // (most date rows must carry several shifts: one split shift in a personal list is not a staff table)
+    const multiRows = dateLines.filter(({ line, d }) => {
       const rest = joinWords(line.words.filter((w, i) => i > d.wi1));
       return (rest.match(new RegExp(TIME_RANGE.source, 'gi')) || []).length >= 2;
-    });
+    }).length;
+    const multi = multiRows >= Math.max(2, Math.ceil(dateLines.length / 2));
     if (multi) {
       out.layout = 'transposed';
-      const match = useSeries(parseTransposed(lines, dateLines, names));
-      if (match) cellsToShifts(match.cells, null, out, hint24);
+      const cols = parseTransposed(lines, dateLines, names);
+      const match = useSeries(cols);
+      if (match) cellsToShifts(match.cells, null, out, uses24h(cols.flatMap((c) => c.cells)));
       return finish(out);
     }
 
     out.layout = 'list';
-    parseList(lines, dateLines, out, hint24);
+    const first = lines.indexOf(dateLines[0].line), last = lines.indexOf(dateLines[dateLines.length - 1].line);
+    parseList(lines, dateLines, out, uses24h(lines.slice(first, last + 3).map((l) => ({ words: l.words }))));
     return finish(out);
   }
 
@@ -507,7 +593,31 @@ enum ParserScript {
     .replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,')
     .replace(/\r\n|\r|\n/g, '\\n')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
-  const icsFold = (line) => line.replace(/(.{60})(?=.)/gu, '$1\r\n ');
+  /**
+   * RFC 5545: a line is at most 75 OCTETS (UTF-8 bytes), not characters. Korean text is 3 bytes a
+   * character, so folding by character count made lines that Outlook may reject. A long line continues
+   * on the next line after one space (which counts toward that line's 75), never splitting a character.
+   */
+  const utf8Bytes = (ch) => {
+    const cp = ch.codePointAt(0);
+    return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+  };
+  function icsFold(line) {
+    const parts = [];
+    let cur = '', size = 0;
+    for (const ch of line) {
+      const b = utf8Bytes(ch);
+      if (size + b > 75) {
+        parts.push(cur);
+        cur = ' ';
+        size = 1;
+      }
+      cur += ch;
+      size += b;
+    }
+    parts.push(cur);
+    return parts.join('\r\n');
+  }
   const addDays = (isoDate, n) => {
     const [y, m, d] = isoDate.split('-').map(Number);
     const dt = new Date(Date.UTC(y, m - 1, d + n));
@@ -532,9 +642,11 @@ enum ParserScript {
     const slug = letters(workplace) || 'work';
     const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ReadySet//Shift Schedule//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
     for (const s of shifts) {
+      if (!s || !s.date || !s.start || !s.end) continue;   // e.g. "ends at close" with no end time yet: not an event
       const endDate = mins(s.end) <= mins(s.start) ? addDays(s.date, 1) : s.date;
       L.push('BEGIN:VEVENT',
-        'UID:' + s.date + 'T' + s.start.replace(':', '') + '-' + slug + '@readyset.local',
+        // same date, start AND end = the same shift (importing again updates it); anything else gets its own UID
+        'UID:' + s.date + 'T' + s.start.replace(':', '') + '-' + s.end.replace(':', '') + '-' + slug + '@readyset.local',
         'DTSTAMP:' + stamp,
         'DTSTART:' + icsLocal(s.date, s.start),
         'DTEND:' + icsLocal(endDate, s.end),
@@ -555,7 +667,7 @@ enum ParserScript {
     return L.map(icsFold).join('\r\n') + '\r\n';
   }
 
-  return { extractShifts, parseShift, scoreName, buildICS, groupLines, findDates, findLegend, NAME_THRESHOLD };
+  return { extractShifts, parseShift, parseShifts, scoreName, buildICS, groupLines, findDates, findLegend, NAME_THRESHOLD };
 });
 """#
 }
