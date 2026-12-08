@@ -104,12 +104,29 @@ struct ShiftFormView: View {
     
     /// 저장하면 실제로 예약될 Wake-up 알람 (지난 알람, 앞 근무 중인 알람은 nil)
     private var wakeUpTime: Date? {
-        let draft = Shift(
-            id: originalShift?.id ?? UUID(),
-            workplace: selectedWorkplace ?? Workplace(name: ""),
-            start: startDate,
-            end: endDate)
-        return WakeAlarmPlanner.wakeUpTime(for: draft, among: store.shifts, settings: store.alarmSettings)
+        WakeAlarmPlanner.wakeUpTime(for: draft, among: store.shifts, settings: store.alarmSettings)
+    }
+
+    /// 저장하면 생길 근무 (미리보기 계산용)
+    private var draft: Shift {
+        Shift(id: originalShift?.id ?? UUID(),
+              workplace: selectedWorkplace ?? Workplace(name: ""),
+              start: startDate,
+              end: endDate)
+    }
+
+    /// 이 근무를 저장하면 Wake-up 알람이 빠지는 다른 근무들
+    /// (그 알람 시각에 이 근무 중이거나 막 끝나서, 깨어 있다고 보고 건너뛰는 규칙 때문에)
+    private var shiftsLosingAlarm: [Shift] {
+        guard isTimeValid else { return [] }
+        let draft = self.draft
+        let settings = store.alarmSettings
+        let after = store.shifts.filter { $0.id != draft.id } + [draft]
+        return store.shifts.filter { other in
+            other.id != draft.id && !other.wakeUpAlarmOff
+            && WakeAlarmPlanner.wakeUpTime(for: other, among: store.shifts, settings: settings) != nil
+            && WakeAlarmPlanner.wakeUpTime(for: other, among: after, settings: settings) == nil
+        }
     }
     
     private var overlapping: Shift? {
@@ -191,7 +208,20 @@ struct ShiftFormView: View {
                     .font(.footnote)
                 }
             }
-            
+
+            // 다른 근무의 알람이 조용히 사라지지 않게 미리 알려주기
+            if !shiftsLosingAlarm.isEmpty {
+                Section {
+                    ForEach(shiftsLosingAlarm) { other in
+                        Label(
+                            "Saving this skips the wake-up alarm for \(other.workplace.name), \(other.start.shortDayText) \(other.start.shortTimeText). You'll still be at work or just finished then.",
+                            systemImage: "alarm.waves.left.and.right"
+                        )
+                        .font(.footnote)
+                    }
+                }
+            }
+
             if isEditing {
                 Section {
                     Button("Delete Shift", role: .destructive) {

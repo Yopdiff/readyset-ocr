@@ -32,12 +32,8 @@ struct SettingsView: View {
                             route: .wakeUpAlarm
                         )
                         .tutorialTarget(.wakeUpAlarmRow)
-                        Divider().padding(.horizontal, 16)
-                        SettingsRow(
-                            title: "Alarm sound",
-                            subtitle: settings.sound.displayName,
-                            route: .alarmSound
-                        )
+                        // "Alarm sound" 줄은 숨겨 둠: 고른 소리가 아직 알람에 쓰이지 않고 소리 파일도 없어요.
+                        // 소리 파일을 넣고 WakeAlarmScheduler에 연결하면 다시 보여주세요 (AlarmSoundSettingsView는 그대로 있음).
                     }
                     
                     SettingsSection(title: "Notifications") {

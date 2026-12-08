@@ -199,30 +199,53 @@ struct WorkplaceDialog: View {
 // MARK: - 직장 삭제 확인 창
 struct DeleteWorkplaceDialog: View {
     let workplaceName: String
-    let onDelete: () -> Void
+    var futureShiftCount = 0                        // 이 직장의 앞으로 근무 수
+    let onDelete: () -> Void                        // 직장만 지우기 (근무는 남김)
+    var onDeleteWithShifts: (() -> Void)? = nil     // 앞으로 근무와 그 알람까지 지우기
     let onClose: () -> Void
+    
+    private var message: String {
+        if futureShiftCount > 0 {
+            return "It has \(TextFormat.shiftCount(futureShiftCount)) coming up, with wake-up alarms. "
+                + "Delete those shifts and their alarms too, or keep them? Past shifts stay either way."
+        }
+        return "This workplace will be removed from your saved workplaces. Shifts you've already added won't be deleted."
+    }
     
     var body: some View {
         ModalCard(onClose: onClose) {
             DialogHeader(
                 title: "Delete \(workplaceName)?",
-                message: "This workplace will be removed from your saved workplaces. Shifts you've already added won't be deleted.",
+                message: message,
                 onClose: onClose
             )
             
-            HStack(spacing: 10) {
-                Button(action: onClose) {
-                    Text("Cancel")
-                        .font(AppFont.montserrat(16, .semibold, relativeTo: .headline))
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .contentShape(Rectangle())
-                        .cardStyle()
+            if futureShiftCount > 0, let onDeleteWithShifts {
+                // 앞으로 근무가 있으면: 같이 지울지 고르게 (안 그러면 지운 직장의 알람이 계속 울려요)
+                VStack(spacing: 10) {
+                    PrimaryButton(title: "Delete workplace and shifts", minHeight: 48, action: onDeleteWithShifts)
+                    secondaryButton("Keep shifts, delete workplace", action: onDelete)
+                    secondaryButton("Cancel", action: onClose)
                 }
-                .buttonStyle(.plain)
-                
-                PrimaryButton(title: "Delete", minHeight: 48, action: onDelete)
+                .padding(.top, 24)
+            } else {
+                HStack(spacing: 10) {
+                    secondaryButton("Cancel", action: onClose)
+                    PrimaryButton(title: "Delete", minHeight: 48, action: onDelete)
+                }
+                .padding(.top, 24)
             }
-            .padding(.top, 24)
         }
+    }
+    
+    private func secondaryButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(AppFont.montserrat(16, .semibold, relativeTo: .headline))
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .contentShape(Rectangle())
+                .cardStyle()
+        }
+        .buttonStyle(.plain)
     }
 }

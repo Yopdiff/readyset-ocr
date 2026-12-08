@@ -30,6 +30,7 @@ struct ReviewScheduleView: View {
     @State private var isShowingNewWorkplace = false
     @State private var isEditingWorkplace = false
     @State private var isShowingWeekPicker = false
+    @State private var isConfirmingReplace = false     // 이미 저장된 이번 주 근무를 바꿀지 확인
     
     @Environment(\.dismiss) private var dismiss
     
@@ -105,6 +106,8 @@ struct ReviewScheduleView: View {
     private var saveBlocker: String? {
         if selectedWorkplace == nil { return "Choose a workplace to continue." }
         if requiresNameChoice { return "Tap your name on the schedule to continue." }
+        // 이름이 비슷하기만 하면(동료일 수도 있음) 확인 전에는 저장 불가: 남의 근무로 알람이 맞춰지면 안 돼요
+        if result.matchedName != nil, result.isNameAmbiguous { return "Confirm your name above to continue." }
         if result.shifts.isEmpty { return "Add at least one shift." }
         if openCloseCount > 0 {
             return "Set a closing time for shifts marked “Close”."
@@ -369,6 +372,14 @@ struct ReviewScheduleView: View {
                                  moveSchedule(toWeekContaining: date)
                              }
                          }
+                         // 같은 직장·같은 주를 다시 올렸으면: 바꾸기(추천) / 둘 다 두기
+                         .alert("Replace saved shifts?", isPresented: $isConfirmingReplace) {
+                             Button("Replace") { commitShifts(replacing: true) }
+                             Button("Keep both") { commitShifts(replacing: false) }
+                             Button("Cancel", role: .cancel) { }
+                         } message: {
+                             Text(replaceMessage)
+                         }
     }
     
     // MARK: - 마감 시간 카드 / 안내
@@ -572,7 +583,30 @@ struct ReviewScheduleView: View {
     
     // MARK: - 저장
     
+    /// 이 근무표의 주에 이미 저장된, 같은 직장 근무들
+    private var savedShiftsInRange: [Shift] {
+        guard let workplace = selectedWorkplace, let range = scheduleRange else { return [] }
+        return store.savedShifts(of: workplace.id, startingIn: range)
+    }
+    
+    private var replaceMessage: String {
+        let count = savedShiftsInRange.count
+        let name = selectedWorkplace?.name ?? "this workplace"
+        let week = scheduleRange.map { TextFormat.weekRange($0) } ?? "this week"
+        return "You already have \(TextFormat.shiftCount(count)) at \(name) for \(week). "
+            + "Replace them with this schedule? Shifts that aren't on the new schedule will be removed."
+    }
+    
     private func saveShifts() {
+        // 같은 직장·같은 주를 다시 올렸으면 먼저 물어봐요 (안 그러면 시간이 조금 바뀐 근무와 알람이 두 개가 돼요)
+        if !savedShiftsInRange.isEmpty {
+            isConfirmingReplace = true
+            return
+        }
+        commitShifts(replacing: false)
+    }
+    
+    private func commitShifts(replacing: Bool) {
         guard let chosen = selectedWorkplace else { return }
         
         if let label = confirmedLabel ?? result.matchedName {
@@ -584,7 +618,11 @@ struct ReviewScheduleView: View {
             guard let end = extracted.end else { return nil }
             return Shift(workplace: workplace, start: extracted.start, end: end)
         }
-        store.addShifts(newShifts)
+        if replacing, let range = scheduleRange {
+            store.replaceShifts(of: workplace.id, in: range, with: newShifts)
+        } else {
+            store.addShifts(newShifts)
+        }
         tutorial.advance(fromAny: [.reviewWorkplace, .reviewName, .reviewShifts, .reviewSave], to: .shiftsAdded)
         onFinish()
     }

@@ -110,6 +110,13 @@ final class ShiftStore: ObservableObject {
         workplace.aliases.append(label)
         updateWorkplace(workplace)
     }
+
+    /// 잘못 고른 이름표 지우기 (Manage Workplaces). 다음 근무표부터 이 이름으로 자동 매칭하지 않아요
+    func removeAlias(_ label: String, from workplaceID: UUID) {
+        guard var workplace = workplaces.first(where: { $0.id == workplaceID }) else { return }
+        workplace.aliases.removeAll { isSameName($0, label) }
+        updateWorkplace(workplace)
+    }
     
     private func isSameName(_ a: String, _ b: String) -> Bool {
         a.compare(b, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
@@ -142,11 +149,22 @@ final class ShiftStore: ObservableObject {
         persist()
     }
     
-    /// 직장 삭제: 목록에서 숨기고 보관. 이미 등록된 근무는 그대로 남김
-    func deleteWorkplace(_ id: UUID) {
+    /// 직장 삭제: 목록에서 숨기고 보관. 지난 근무는 기록으로 남김
+    /// - deleteFutureShifts: 앞으로의 근무(와 그 알람·리마인더)도 지울지 — 삭제 창에서 사용자가 골라요
+    func deleteWorkplace(_ id: UUID, deleteFutureShifts: Bool = false, now: Date = .now) {
         workplaces.removeAll { $0.id == id }
         workplaceRecord(id)?.isArchived = true
+        if deleteFutureShifts {
+            for shift in futureShifts(of: id, after: now) {
+                removeShiftWithoutSaving(shift.id)
+            }
+        }
         persist()
+    }
+
+    /// 이 직장의 앞으로 근무들 (아직 시작 전)
+    func futureShifts(of workplaceID: UUID, after now: Date = .now) -> [Shift] {
+        shifts.filter { $0.workplace.id == workplaceID && $0.start > now }
     }
     
     private var nextAvailableColor: WorkplaceColor {
@@ -170,6 +188,39 @@ final class ShiftStore: ObservableObject {
         shifts.sort { $0.start < $1.start }
         persist()
         return fresh.count
+    }
+
+    /// 이 직장에서 이 기간 안에 시작하는, 이미 저장된 근무들
+    func savedShifts(of workplaceID: UUID, startingIn interval: DateInterval) -> [Shift] {
+        shifts.filter { $0.workplace.id == workplaceID && $0.start >= interval.start && $0.start < interval.end }
+    }
+
+    /// 근무표를 다시 올렸을 때: 이 직장의 이 기간 근무를 새 근무표의 근무로 바꿔요.
+    /// (시간이 30분만 바뀌어도 근무와 알람이 두 개가 되거나, 빠진 근무가 남지 않게)
+    /// 같은 날 근무에 사용자가 꺼 둔 알람·리마인더는 그대로 이어받아요.
+    @discardableResult
+    func replaceShifts(of workplaceID: UUID, in interval: DateInterval, with newShifts: [Shift]) -> Int {
+        let old = savedShifts(of: workplaceID, startingIn: interval)
+        let calendar = Calendar.current
+        var incoming = newShifts
+        for i in incoming.indices {
+            if let sameDay = old.first(where: { calendar.isDate($0.start, inSameDayAs: incoming[i].start) }) {
+                incoming[i].wakeUpAlarmOff = sameDay.wakeUpAlarmOff
+                incoming[i].remindersOff = sameDay.remindersOff
+            }
+        }
+        for shift in old {
+            removeShiftWithoutSaving(shift.id)
+        }
+        return addShifts(incoming)   // 여기서 저장 + 알람·리마인더 다시 맞춤
+    }
+
+    /// 목록과 기기 저장소에서 근무 하나 빼기 (저장·알람 동기화는 부른 쪽에서 한 번에)
+    private func removeShiftWithoutSaving(_ id: UUID) {
+        shifts.removeAll { $0.id == id }
+        if let record = shiftRecord(id) {
+            context?.delete(record)
+        }
     }
     
     func updateShift(_ shift: Shift) {
