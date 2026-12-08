@@ -135,12 +135,15 @@ struct AddScheduleView: View {
         isLoadingImage = false
         
         if image != nil {
-            tutorial.advance(from: .choosePhoto, to: .findShifts)
+            // 직접 입력 화면에서 저장하지 않고 돌아와 사진을 고른 경우도 이어가기
+            tutorial.advance(fromAny: [.choosePhoto, .manualEntry], to: .findShifts)
         }
     }
     
     private func openManualEntry() {
-        tutorial.advance(fromAny: [.choosePhoto, .findShifts], to: .manualEntry)
+        // Review에서 "Change photo"로 돌아온 뒤 직접 입력해도 튜토리얼이 이어지게 Review 단계도 포함
+        tutorial.advance(fromAny: [.choosePhoto, .findShifts, .reviewWorkplace, .reviewName, .reviewShifts, .reviewSave],
+                         to: .manualEntry)
         isShowingManualEntry = true
     }
     
@@ -175,7 +178,7 @@ struct AddScheduleView: View {
             firstResult = check.toExtractionResult()
             isLoadingFinished = true
             try? await Task.sleep(for: .seconds(1.1))
-            tutorial.advance(from: .findShifts, to: .reviewWorkplace)
+            tutorial.advance(fromAny: [.findShifts, .manualEntry], to: .reviewWorkplace)
             isShowingReview = true
             isShowingLoading = false
         } catch {

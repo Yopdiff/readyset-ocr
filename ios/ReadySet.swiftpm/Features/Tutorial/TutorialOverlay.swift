@@ -94,7 +94,26 @@ final class TutorialController: ObservableObject {
     func startIfPending() {
         let defaults = UserDefaults.standard
         guard defaults.bool(forKey: AppStorageKey.tutorialPending) else { return }
-        step = defaults.string(forKey: Self.stepKey).flatMap(TutorialStep.init(rawValue:)) ?? .addSchedule
+        let saved = defaults.string(forKey: Self.stepKey).flatMap(TutorialStep.init(rawValue:)) ?? .addSchedule
+        // 마지막 "다 됐어요" 말풍선은 Settings에만 떠요 → 다시 켰을 때 엉뚱한 때 뜨지 않게 그냥 끝내기
+        if saved == .finished {
+            end()
+            return
+        }
+        step = Self.resumableStep(saved)
+    }
+
+    /// 앱을 다시 켜면 Home 탭에서 시작해요. 다른 화면에만 있는 단계로 돌아가면 말풍선이 안 보여서
+    /// 튜토리얼이 멈춘 것처럼 돼요 → Home에서 보이는 단계로 되돌려요.
+    private static func resumableStep(_ saved: TutorialStep) -> TutorialStep {
+        switch saved {
+        case .choosePhoto, .findShifts, .reviewWorkplace, .reviewName, .reviewShifts, .reviewSave, .manualEntry:
+            .addSchedule
+        case .wakeUpAlarm, .reminders:
+            .shiftsAdded        // Home의 "Set up alarms" 버튼에서 다시
+        case .addSchedule, .shiftsAdded, .finished:
+            saved
+        }
     }
     
     /// 지금 단계가 current일 때만 다음으로 (다른 화면에서 잘못 넘어가지 않게)

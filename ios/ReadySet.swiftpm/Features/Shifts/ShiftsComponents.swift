@@ -233,14 +233,22 @@ struct ShiftDetailRow: View {
             Label(shift.timeRangeText, systemImage: "clock")
             if let wakeUp {
                 if shift.wakeUpAlarmOff {
-                    // Home의 NEXT SHIFT 카드에서 이 근무만 끈 경우
+                    // Home 카드나 근무 편집 화면에서 이 근무만 끈 경우
                     Label("Wake-up alarm off for this shift", systemImage: "alarm")
+                } else if let reason = store.alarmsNotSetReason {
+                    // 화면에 시각만 보이고 실제로는 안 걸려 있으면 안 돼요
+                    Label("Wake-up alarm \(wakeUp.shortTimeText) · \(reason)", systemImage: "alarm")
+                } else if !WakeAlarmPlanner.isWithinScheduleWindow(wakeUp, now: now) {
+                    Label("Wake-up alarm \(wakeUp.shortTimeText) · \(WakeAlarmPlanner.laterNote)", systemImage: "alarm")
                 } else {
                     Label("Wake-up alarm: \(wakeUp.shortTimeText)", systemImage: "alarm")
                 }
             } else if shift.start > now {
                 // 앞 근무 중이라 알람을 건너뛴 경우 (지난 근무는 아무것도 안 보여줌)
                 Label("No wake-up alarm", systemImage: "alarm")
+            }
+            if shift.remindersOff, shift.start > now, store.alarmSettings.remindersEnabled {
+                Label("Reminders off for this shift", systemImage: "bell.slash")
             }
         }
         .font(AppFont.montserrat(13, relativeTo: .subheadline))

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit   // UIApplication.openSettingsURLString
 
 // MARK: - 상단 헤더 (기존 코드에서 이동)
 struct HomeHeader: View {
@@ -107,7 +108,9 @@ struct NextShiftCard: View {
                     title: wakeUp.relativeDayTimeText(now: now),
                     detail: shift.wakeUpAlarmOff
                     ? "Wake-up alarm · Off for this shift"
-                    : "Wake-up alarm · \(TextFormat.longDuration(minutes: settings.wakeUpMinutesBefore)) before",
+                    : WakeAlarmPlanner.isWithinScheduleWindow(wakeUp, now: now)
+                    ? "Wake-up alarm · \(TextFormat.longDuration(minutes: settings.wakeUpMinutesBefore)) before"
+                    : "Wake-up alarm · \(WakeAlarmPlanner.laterNote)",
                     isOn: Binding(
                         get: { !shift.wakeUpAlarmOff },
                         set: { store.setWakeUpAlarm(isOn: $0, for: shift.id) }
@@ -136,10 +139,57 @@ struct NextShiftCard: View {
                 )
                 .padding(.top, 14)
             }
+
+            // 권한이 없으면 알람·리마인더가 조용히 안 울려요 → 꼭 알려 주기
+            if store.isUsingTemporaryStorage {
+                // 저장소를 못 열면 알람 예약을 아예 안 해요 → 알림창 한 번으로 끝내지 않고 계속 보여주기
+                PermissionWarningRow(text: "Your shifts can't be saved right now, so wake-up alarms aren't set. Close and reopen the app.",
+                                     showsSettingsButton: false)
+                    .padding(.top, 14)
+            } else if store.alarmAccess == .denied {
+                PermissionWarningRow(text: "Wake-up alarms are turned off for ReadySet. Allow alarms in Settings so they can ring.")
+                    .padding(.top, 14)
+            } else if store.alarmAccess == .unavailable {
+                PermissionWarningRow(text: "Wake-up alarms can't ring in this test build.", showsSettingsButton: false)
+                    .padding(.top, 14)
+            }
+            if settings.remindersEnabled, store.reminderAccess == .denied {
+                PermissionWarningRow(text: "Notifications are turned off for ReadySet, so shift reminders won't appear.")
+                    .padding(.top, 10)
+            }
         }
         .foregroundStyle(AppColor.primary)
         .padding(20)
         .cardStyle()
+    }
+}
+
+// MARK: - 권한 꺼짐 안내 (설정 앱 바로가기)
+struct PermissionWarningRow: View {
+    let text: String
+    var showsSettingsButton = true
+
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 14))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(text)
+                    .font(AppFont.montserrat(12, relativeTo: .footnote))
+                if showsSettingsButton, let url = URL(string: UIApplication.openSettingsURLString) {
+                    Button("Open Settings") { openURL(url) }
+                        .font(AppFont.montserrat(12, .semibold, relativeTo: .footnote))
+                        .buttonStyle(.plain)
+                        .underline()
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(AppColor.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
     }
 }
 
