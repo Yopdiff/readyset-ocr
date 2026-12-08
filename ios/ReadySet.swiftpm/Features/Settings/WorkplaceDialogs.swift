@@ -56,13 +56,16 @@ struct DialogHeader: View {
 struct WorkplaceDialog: View {
     let title: String
     let saveTitle: String
-    let onSave: (_ name: String, _ nameOnSchedule: String) -> Void
+    let onSave: (_ name: String, _ nameOnSchedule: String, _ closingMinutes: Int?) -> Void
     let onClose: () -> Void
     
     private let initialName: String
     private let initialNameOnSchedule: String
+    private let initialClosingMinutes: Int?
     @State private var name: String
     @State private var nameOnSchedule: String
+    @State private var hasClosingTime: Bool
+    @State private var closingTime: Date
     @FocusState private var focusedField: Field?
     
     private enum Field { case name, nameOnSchedule }
@@ -72,7 +75,8 @@ struct WorkplaceDialog: View {
         saveTitle: String,
         initialName: String = "",
         initialNameOnSchedule: String = "",
-        onSave: @escaping (_ name: String, _ nameOnSchedule: String) -> Void,
+        initialClosingMinutes: Int? = nil,
+        onSave: @escaping (_ name: String, _ nameOnSchedule: String, _ closingMinutes: Int?) -> Void,
         onClose: @escaping () -> Void
     ) {
         self.title = title
@@ -81,17 +85,25 @@ struct WorkplaceDialog: View {
         self.onClose = onClose
         self.initialName = initialName
         self.initialNameOnSchedule = initialNameOnSchedule
+        self.initialClosingMinutes = initialClosingMinutes
         _name = State(initialValue: initialName)
         _nameOnSchedule = State(initialValue: initialNameOnSchedule)
+        _hasClosingTime = State(initialValue: initialClosingMinutes != nil)
+        let minutes = initialClosingMinutes ?? 22 * 60     // 처음 정할 때는 오후 10시로 제안
+        _closingTime = State(initialValue: Calendar.current.date(
+            bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: .now) ?? .now)
     }
     
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedNameOnSchedule: String { nameOnSchedule.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var closingMinutes: Int? { hasClosingTime ? ClosingTime.minutes(from: closingTime) : nil }
     
     /// 두 칸 모두 채워져 있고, 처음 값에서 바뀐 게 있어야 저장 가능
     private var canSave: Bool {
         !trimmedName.isEmpty && !trimmedNameOnSchedule.isEmpty
-        && (trimmedName != initialName || trimmedNameOnSchedule != initialNameOnSchedule)
+        && (trimmedName != initialName
+            || trimmedNameOnSchedule != initialNameOnSchedule
+            || closingMinutes != initialClosingMinutes)
     }
     
     var body: some View {
@@ -124,14 +136,62 @@ struct WorkplaceDialog: View {
                 .cardStyle()
                 .padding(.top, 8)
             
+            FieldLabel("CLOSING TIME (OPTIONAL)")
+                .padding(.top, 20)
+            closingTimeRow
+                .padding(.top, 8)
+            Text("Used for shifts marked “CL” or “Close”.")
+                .font(AppFont.montserrat(11, relativeTo: .caption))
+                .foregroundStyle(AppColor.primary.opacity(0.6))
+                .padding(.top, 6)
+            
             PrimaryButton(title: saveTitle, minHeight: 48) {
-                onSave(trimmedName, trimmedNameOnSchedule)
+                onSave(trimmedName, trimmedNameOnSchedule, closingMinutes)
             }
             .disabled(!canSave)
             .padding(.top, 24)
         }
         .onAppear {
             if initialName.isEmpty { focusedField = .name }   // 추가할 때만 첫 칸에 커서
+        }
+    }
+    
+    /// 마감 시간: 없으면 "Set" 버튼, 있으면 시간 선택기 + Remove
+    @ViewBuilder
+    private var closingTimeRow: some View {
+        if hasClosingTime {
+            HStack {
+                DatePicker("Closing time", selection: $closingTime, displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                Spacer()
+                Button("Remove") {
+                    hasClosingTime = false
+                }
+                .font(AppFont.montserrat(13, .medium, relativeTo: .subheadline))
+                .underline()
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .cardStyle()
+        } else {
+            Button {
+                hasClosingTime = true
+            } label: {
+                HStack {
+                    Text("Not set")
+                        .foregroundStyle(AppColor.primary.opacity(0.6))
+                    Spacer()
+                    Text("Set closing time")
+                        .underline()
+                }
+                .font(AppFont.montserrat(13, relativeTo: .subheadline))
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .cardStyle()
+            }
+            .buttonStyle(.plain)
         }
     }
 }

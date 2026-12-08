@@ -232,7 +232,12 @@ struct ShiftDetailRow: View {
             
             Label(shift.timeRangeText, systemImage: "clock")
             if let wakeUp {
-                Label("Wake-up alarm: \(wakeUp.shortTimeText)", systemImage: "alarm")
+                if shift.wakeUpAlarmOff {
+                    // Home의 NEXT SHIFT 카드에서 이 근무만 끈 경우
+                    Label("Wake-up alarm off for this shift", systemImage: "alarm")
+                } else {
+                    Label("Wake-up alarm: \(wakeUp.shortTimeText)", systemImage: "alarm")
+                }
             } else if shift.start > now {
                 // 앞 근무 중이라 알람을 건너뛴 경우 (지난 근무는 아무것도 안 보여줌)
                 Label("No wake-up alarm", systemImage: "alarm")

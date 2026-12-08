@@ -14,10 +14,11 @@ struct AboutView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 8)
                 
-                // TODO: 앱 아이콘 이미지가 생기면 교체
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(AppColor.muted)
-                    .frame(width: 64, height: 64)
+                // 앱 마스코트 (연보라 타일 위에서 숨 쉬듯 움직이고 가끔 깜빡임)
+                IdleMascot(size: 54)
+                    .offset(y: 4)
+                    .frame(width: 88, height: 88)
+                    .background(ScheduleLoadingView.cardColor, in: RoundedRectangle(cornerRadius: 20))
                     .padding(.top, 32)
                     .accessibilityHidden(true)
                 

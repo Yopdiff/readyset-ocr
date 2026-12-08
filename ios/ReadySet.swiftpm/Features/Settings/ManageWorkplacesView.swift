@@ -77,8 +77,12 @@ struct ManageWorkplacesView: View {
             WorkplaceDialog(
                 title: "Add New Workplace",
                 saveTitle: "Save Workplace",
-                onSave: { name, nameOnSchedule in
-                    store.addWorkplace(name: name, nameOnSchedule: nameOnSchedule)
+                onSave: { name, nameOnSchedule, closingMinutes in
+                    var workplace = store.addWorkplace(name: name, nameOnSchedule: nameOnSchedule)
+                    if closingMinutes != nil {
+                        workplace.closingMinutes = closingMinutes
+                        store.updateWorkplace(workplace)
+                    }
                     close()
                 },
                 onClose: close
@@ -90,11 +94,13 @@ struct ManageWorkplacesView: View {
                 saveTitle: "Save Changes",
                 initialName: workplace.name,
                 initialNameOnSchedule: workplace.nameOnSchedule,
-                onSave: { name, nameOnSchedule in
+                initialClosingMinutes: workplace.closingMinutes,
+                onSave: { name, nameOnSchedule, closingMinutes in
                     // 창을 여는 동안 바뀌었을 수 있으니 최신 정보를 가져와 수정
                     if var latest = store.workplaces.first(where: { $0.id == workplace.id }) {
                         latest.name = name
                         latest.nameOnSchedule = nameOnSchedule
+                        latest.closingMinutes = closingMinutes
                         store.updateWorkplace(latest)
                     }
                     close()
@@ -129,6 +135,17 @@ struct WorkplaceRow: View {
     let onEdit: () -> Void
     let onDelete: () -> Void
     
+    /// "Employee name: Taylor · Closes 10:00 PM"
+    private var detailText: String {
+        var parts = [workplace.nameOnSchedule.isEmpty
+                     ? "No employee name"
+                     : "Employee name: \(workplace.nameOnSchedule)"]
+        if let minutes = workplace.closingMinutes {
+            parts.append("Closes \(ClosingTime.text(minutes))")
+        }
+        return parts.joined(separator: " · ")
+    }
+    
     var body: some View {
         HStack(spacing: 12) {
             Button(action: onEdit) {
@@ -138,11 +155,9 @@ struct WorkplaceRow: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         WorkplaceLabel(workplace: workplace, font: AppFont.montserrat(14, .semibold, relativeTo: .subheadline))
-                        Text(workplace.nameOnSchedule.isEmpty
-                             ? "No employee name"
-                             : "Employee name: \(workplace.nameOnSchedule)")
-                        .font(AppFont.montserrat(11, relativeTo: .caption))
-                        .foregroundStyle(AppColor.primary.opacity(0.7))
+                        Text(detailText)
+                            .font(AppFont.montserrat(11, relativeTo: .caption))
+                            .foregroundStyle(AppColor.primary.opacity(0.7))
                     }
                     Spacer()
                 }

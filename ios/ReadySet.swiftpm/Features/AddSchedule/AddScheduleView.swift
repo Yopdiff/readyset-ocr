@@ -3,9 +3,10 @@ import PhotosUI
 
 struct AddScheduleView: View {
     var onFinish: () -> Void = { }
-
+    
     @EnvironmentObject private var store: ShiftStore
-
+    @EnvironmentObject private var tutorial: TutorialController
+    
     @State private var selectedItem: PhotosPickerItem?     // 앨범에서 고른 항목
     @State private var selectedImage: UIImage?             // 불러온 이미지
     @State private var isLoadingImage = false
@@ -15,6 +16,9 @@ struct AddScheduleView: View {
     @State private var recognizedSchedule: RecognizedSchedule?
     @State private var firstResult: ExtractionResult?       // 이름 없이 찾은 첫 결과 (Review에 넘김)
     @State private var recognitionFailed = false
+    
+    @State private var isShowingLoading = false            // 캐릭터 로딩 화면
+    @State private var isLoadingFinished = false           // 분석 완료 → 눈웃음 모션
     
     @State private var isShowingReview = false
     @State private var isShowingManualEntry = false
@@ -40,6 +44,7 @@ struct AddScheduleView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(selectedImage == nil ? "Choose schedule photo" : "Change schedule photo")
+                .tutorialTarget(.photoPicker)
                 .padding(.top, 24)
                 
                 if loadFailed {
@@ -62,9 +67,10 @@ struct AddScheduleView: View {
                     Task { await findShifts() }
                 }
                 .disabled(selectedImage == nil || isRecognizing)
+                .tutorialTarget(.findShiftsButton)
                 
                 Button {
-                    isShowingManualEntry = true
+                    openManualEntry()
                 } label: {
                     Text("Enter shifts manually")
                         .font(AppFont.montserrat(13, .medium, relativeTo: .subheadline))
@@ -97,17 +103,23 @@ struct AddScheduleView: View {
             ShiftFormView(mode: .add(.now), onFinish: onFinish)
         }
         .alert("Couldn't read this image", isPresented: $recognitionFailed) {
-            Button("Enter shifts manually") { isShowingManualEntry = true }
+            Button("Enter shifts manually") { openManualEntry() }
             Button("Try another photo", role: .cancel) { }
         } message: {
             Text("Try a clearer screenshot of your schedule, or add your shifts yourself.")
         }
-        // 읽는 동안 로딩 카드 띄우기 + Back 버튼 숨기기
+        // 튜토리얼 말풍선 (분석 중·알림창이 있을 땐 숨김)
+        .tutorialOverlay(tutorial, showing: [.choosePhoto, .findShifts],
+                         isHidden: isShowingLoading || recognitionFailed)
+        // 분석 중: 캐릭터 로딩 카드 + Back 버튼 숨기기
         .overlay {
-            if isRecognizing { FindingShiftsOverlay().transition(.opacity) }
+            if isShowingLoading {
+                ScheduleLoadingView(isFinished: isLoadingFinished)
+                    .transition(.opacity)
+            }
         }
-        .animation(.easeInOut(duration: 0.2), value: isRecognizing)
-        .navigationBarBackButtonHidden(isRecognizing)
+        .animation(.easeInOut(duration: 0.25), value: isShowingLoading)
+        .navigationBarBackButtonHidden(isShowingLoading)
     }
     
     /// 고른 사진을 이미지로 불러오기
@@ -121,12 +133,23 @@ struct AddScheduleView: View {
         selectedImage = image
         loadFailed = (image == nil)
         isLoadingImage = false
+        
+        if image != nil {
+            tutorial.advance(from: .choosePhoto, to: .findShifts)
+        }
     }
     
-    /// Vision으로 글자를 읽고, 근무표 모양을 찾았으면 Review로 이동
+    private func openManualEntry() {
+        tutorial.advance(fromAny: [.choosePhoto, .findShifts], to: .manualEntry)
+        isShowingManualEntry = true
+    }
+    
+    /// Vision으로 글자를 읽고, 근무표 모양을 찾았으면 완료 모션 → Review로 이동
     private func findShifts() async {
         guard let selectedImage else { return }
         isRecognizing = true
+        isLoadingFinished = false
+        isShowingLoading = true
         defer { isRecognizing = false }
         
         // 저장된 이름들: Vision이 이름을 헷갈려 읽었을 때 다른 후보 중 이 이름을 골라 써요
@@ -143,16 +166,27 @@ struct AddScheduleView: View {
             guard let check = ScheduleParser.shared.extract(words: words, names: []),
                   check.layout != "none"
             else {
-                recognitionFailed = true
+                showFailure()
                 return
             }
             
+            // 실제 분석이 끝난 뒤에만: 완료 모션 → 잠깐 보여주고 → Review
             recognizedSchedule = .fromOCR(words: words)
             firstResult = check.toExtractionResult()
+            isLoadingFinished = true
+            try? await Task.sleep(for: .seconds(1.1))
+            tutorial.advance(from: .findShifts, to: .reviewWorkplace)
             isShowingReview = true
+            isShowingLoading = false
         } catch {
-            recognitionFailed = true
+            showFailure()
         }
+    }
+    
+    /// 실패: 눈웃음 없이 로딩을 닫고 알림창
+    private func showFailure() {
+        isShowingLoading = false
+        recognitionFailed = true
     }
 }
 
@@ -200,12 +234,5 @@ struct PhotoDropZone: View {
         AddScheduleView()
     }
     .environmentObject(ShiftStore.sample)
-}
-
-#Preview("Loading card") {
-    NavigationStack {
-        AddScheduleView()
-            .overlay { FindingShiftsOverlay() }
-    }
-    .environmentObject(ShiftStore.sample)
+    .environmentObject(TutorialController())
 }

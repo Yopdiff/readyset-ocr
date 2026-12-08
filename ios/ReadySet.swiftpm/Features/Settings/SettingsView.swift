@@ -8,6 +8,7 @@ enum SettingsRoute: Hashable {
 
 struct SettingsView: View {
     @EnvironmentObject private var store: ShiftStore
+    @EnvironmentObject private var tutorial: TutorialController
     @State private var isConfirmingErase = false
     
     var body: some View {
@@ -30,6 +31,7 @@ struct SettingsView: View {
                             subtitle: "\(TextFormat.longDuration(minutes: settings.wakeUpMinutesBefore)) before each shift",
                             route: .wakeUpAlarm
                         )
+                        .tutorialTarget(.wakeUpAlarmRow)
                         Divider().padding(.horizontal, 16)
                         SettingsRow(
                             title: "Alarm sound",
@@ -44,6 +46,7 @@ struct SettingsView: View {
                             subtitle: "Reminder times and notification permissions",
                             route: .shiftReminders
                         )
+                        .tutorialTarget(.remindersRow)
                     }
                     
                     SettingsSection(title: "Workplaces") {
@@ -81,8 +84,18 @@ struct SettingsView: View {
                             isConfirmingErase = true
                         }
                         Divider().padding(.horizontal, 16)
+                        DeveloperRow(
+                            title: "Restart tutorial",
+                            subtitle: "Current step: \(tutorial.step?.rawValue ?? "none") · pending: \(UserDefaults.standard.bool(forKey: AppStorageKey.tutorialPending))"
+                        ) {
+                            tutorial.restart()
+                        }
+                        Divider().padding(.horizontal, 16)
                         OCRTestLinkRow()
                         ReminderTestLinkRow()
+                        MascotTestLinkRow()
+                        MascotAnimationTestLinkRow()
+                        OnboardingResetRow()
                     }
                     #endif
                 }
@@ -92,6 +105,23 @@ struct SettingsView: View {
             }
             .background(AppColor.background)
             .toolbar(.hidden, for: .navigationBar)
+            // 튜토리얼 말풍선
+            .tutorialOverlay(tutorial, showing: [.wakeUpAlarm, .reminders, .finished]) { step in
+                switch step {
+                case .wakeUpAlarm:
+                    tutorial.advance(from: .wakeUpAlarm, to: .reminders)
+                case .reminders:
+                    Task {
+                        await NotificationPermission.request()
+                        store.refreshReminders()
+                        tutorial.advance(from: .reminders, to: .finished)
+                    }
+                case .finished:
+                    tutorial.end()
+                default:
+                    break
+                }
+            }
             .navigationDestination(for: SettingsRoute.self) { route in
                 switch route {
                 case .about:
@@ -202,4 +232,5 @@ struct DeveloperRow: View {
 #Preview {
     SettingsView()
         .environmentObject(ShiftStore.sample)
+        .environmentObject(TutorialController())
 }
