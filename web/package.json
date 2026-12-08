@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/parser.test.mjs",
+    "test": "node --test test/parser.test.mjs test/parser-bugs.test.mjs",
     "ocr": "node test/dump.mjs",
     "sync-ios": "node scripts/sync-ios.mjs"
   },
