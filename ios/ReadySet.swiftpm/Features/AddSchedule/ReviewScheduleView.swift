@@ -6,6 +6,7 @@ struct ReviewScheduleView: View {
     let onFinish: () -> Void
     
     @EnvironmentObject private var store: ShiftStore
+    @EnvironmentObject private var tutorial: TutorialController
     @State private var result: ExtractionResult
     @State private var selectedWorkplaceID: UUID?
     
@@ -20,9 +21,14 @@ struct ReviewScheduleView: View {
     @State private var hasEdits = false               // 근무나 주를 손으로 고쳤는지
     @State private var pendingChange: PendingChange?  // 확인창에서 기다리는 변경
     
+    // 마감(CL) 근무
+    @State private var closingFilledIDs: Set<ExtractedShift.ID> = []   // 마감 시간으로 자동 채운 근무
+    @State private var isEditingClosingTime = false
+    
     @State private var isShowingFullImage = false
     @State private var editorTarget: ShiftEditorTarget?
     @State private var isShowingNewWorkplace = false
+    @State private var isEditingWorkplace = false
     @State private var isShowingWeekPicker = false
     
     @Environment(\.dismiss) private var dismiss
@@ -58,6 +64,11 @@ struct ReviewScheduleView: View {
         store.workplaces.first { $0.id == selectedWorkplaceID }
     }
     
+    /// 직장 추가·수정 창이 떠 있는지
+    private var isShowingWorkplaceDialog: Bool {
+        isShowingNewWorkplace || isEditingWorkplace
+    }
+    
     /// 직장 드롭다운용: 바꾸기 전에 확인을 거침
     private var workplaceSelection: Binding<UUID?> {
         Binding(
@@ -86,12 +97,17 @@ struct ReviewScheduleView: View {
         return name
     }
     
+    /// 끝나는 시각이 아직 비어 있는 CL 근무 수
+    private var openCloseCount: Int {
+        result.shifts.filter { $0.end == nil }.count
+    }
+    
     private var saveBlocker: String? {
         if selectedWorkplace == nil { return "Choose a workplace to continue." }
         if requiresNameChoice { return "Tap your name on the schedule to continue." }
         if result.shifts.isEmpty { return "Add at least one shift." }
-        if result.shifts.contains(where: { $0.end == nil }) {
-            return "Set an end time for shifts marked “Close”."
+        if openCloseCount > 0 {
+            return "Set a closing time for shifts marked “Close”."
         }
         return nil
     }
@@ -130,33 +146,57 @@ struct ReviewScheduleView: View {
                     .foregroundStyle(AppColor.primary.opacity(0.7))
                     .padding(.top, 28)
                 
-                // 1. Workplace
-                FieldLabel("WORKPLACE")
-                    .padding(.top, 12)
-                WorkplacePicker(
-                    workplaces: store.workplaces,
-                    selectedID: workplaceSelection,
-                    onNewWorkplace: {
-                        withAnimation { isShowingNewWorkplace = true }
+                // 1. Workplace (튜토리얼에서 따로 강조)
+                VStack(alignment: .leading, spacing: 0) {
+                    FieldLabel("WORKPLACE")
+                    WorkplacePicker(
+                        workplaces: store.workplaces,
+                        selectedID: workplaceSelection,
+                        onNewWorkplace: {
+                            withAnimation { isShowingNewWorkplace = true }
+                        }
+                    )
+                    .padding(.top, 8)
+                    
+                    // 잘못 만들었을 때 바로 고치기 + Settings 안내
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Manage workplaces anytime in Settings.")
+                            .font(AppFont.montserrat(11, relativeTo: .caption))
+                            .foregroundStyle(AppColor.primary.opacity(0.6))
+                        Spacer()
+                        if selectedWorkplace != nil {
+                            Button("Edit") {
+                                withAnimation { isEditingWorkplace = true }
+                            }
+                            .font(AppFont.montserrat(12, .medium, relativeTo: .footnote))
+                            .underline()
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Edit workplace")
+                        }
                     }
-                )
-                .padding(.top, 8)
+                    .padding(.top, 8)
+                }
+                .tutorialTarget(.reviewWorkplace)
+                .padding(.top, 12)
                 
-                // 2. We'll look for
-                FieldLabel("We'll look for")
-                    .padding(.top, 24)
-                NameMatchSection(
-                    result: result,
-                    requiresChoice: requiresNameChoice,
-                    preferredName: preferredName,
-                    isPicking: $isPickingName,
-                    onPick: { label in requestChange(.name(label)) },
-                    onTypeName: {
-                        typedName = ""
-                        isTypingName = true
-                    }
-                )
-                .padding(.top, 8)
+                // 2. We'll look for (튜토리얼에서 따로 강조)
+                VStack(alignment: .leading, spacing: 0) {
+                    FieldLabel("We'll look for")
+                    NameMatchSection(
+                        result: result,
+                        requiresChoice: requiresNameChoice,
+                        preferredName: preferredName,
+                        isPicking: $isPickingName,
+                        onPick: { label in requestChange(.name(label)) },
+                        onTypeName: {
+                            typedName = ""
+                            isTypingName = true
+                        }
+                    )
+                    .padding(.top, 8)
+                }
+                .tutorialTarget(.reviewName)
+                .padding(.top, 24)
                 
                 // 3. Schedule Week
                 if let range = scheduleRange {
@@ -176,20 +216,26 @@ struct ReviewScheduleView: View {
                 }
                 
                 // 4. Extracted shifts (이름을 고르기 전에는 숨김)
-                if requiresNameChoice {
-                    Text("Extracted shifts")
-                        .font(AppFont.montserrat(20, .bold, relativeTo: .title3))
+                VStack(alignment: .leading, spacing: 0) {
+                    if requiresNameChoice {
+                        Text("Extracted shifts")
+                            .font(AppFont.montserrat(20, .bold, relativeTo: .title3))
+                        ReviewNote(text: "Choose your name above to see your shifts.")
+                            .padding(.top, 8)
+                    } else {
+                        ScanQualityNotes(image: image, result: result)
+                        closingTimeSection
+                        
+                        ExtractedShiftsSection(
+                            shifts: result.shifts,
+                            onEdit: { shift in editorTarget = .existing(shift) },
+                            onAdd: { editorTarget = .new(makeNewShift()) }
+                        )
                         .padding(.top, 28)
-                    ReviewNote(text: "Choose your name above to see your shifts.")
-                        .padding(.top, 8)
-                } else {
-                    ExtractedShiftsSection(
-                        shifts: result.shifts,
-                        onEdit: { shift in editorTarget = .existing(shift) },
-                        onAdd: { editorTarget = .new(makeNewShift()) }
-                    )
-                    .padding(.top, 28)
+                    }
                 }
+                .tutorialTarget(.reviewShifts)
+                .padding(.top, requiresNameChoice ? 28 : 0)
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 24)
@@ -206,6 +252,7 @@ struct ReviewScheduleView: View {
                     saveShifts()
                 }
                 .disabled(saveBlocker != nil)
+                .tutorialTarget(.reviewSaveButton)
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 8)
@@ -214,81 +261,141 @@ struct ReviewScheduleView: View {
         .foregroundStyle(AppColor.primary)
         .background(AppColor.background)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(isShowingNewWorkplace)
+        .navigationBarBackButtonHidden(isShowingWorkplaceDialog)
         .toolbar(.hidden, for: .tabBar)
-        .overlay {
-            if isShowingNewWorkplace {
-                WorkplaceDialog(
-                    title: "Add New Workplace",
-                    saveTitle: "Save Workplace",
-                    initialNameOnSchedule: confirmedLabel ?? result.matchedName ?? "",
-                    onSave: { name, nameOnSchedule in
-                        let workplace = store.addWorkplace(name: name, nameOnSchedule: nameOnSchedule)
-                        withAnimation { isShowingNewWorkplace = false }
-                        requestChange(.workplace(workplace.id))
-                    },
-                    onClose: {
-                        withAnimation { isShowingNewWorkplace = false }
-                    }
-                )
-                .transition(.opacity)
+        // 튜토리얼 말풍선 (직장 추가·수정 창이 떠 있으면 숨김)
+        .tutorialOverlay(tutorial, showing: [.reviewWorkplace, .reviewName, .reviewShifts, .reviewSave],
+                         isHidden: isShowingWorkplaceDialog) { step in
+            switch step {
+            case .reviewWorkplace: tutorial.advance(from: .reviewWorkplace, to: .reviewName)
+            case .reviewName:      tutorial.advance(from: .reviewName, to: .reviewShifts)
+            case .reviewShifts:    tutorial.advance(from: .reviewShifts, to: .reviewSave)
+            default: break
             }
         }
-        .onAppear {
-            if selectedWorkplaceID == nil, store.workplaces.count == 1 {
-                selectedWorkplaceID = store.workplaces[0].id
-            }
-        }
-        .task(id: RecognitionKey(workplaceID: selectedWorkplaceID, label: confirmedLabel)) {
-            runRecognition()
-        }
+                         .overlay {
+                             if isShowingNewWorkplace {
+                                 WorkplaceDialog(
+                                    title: "Add New Workplace",
+                                    saveTitle: "Save Workplace",
+                                    initialNameOnSchedule: confirmedLabel ?? result.matchedName ?? "",
+                                    onSave: { name, nameOnSchedule, closingMinutes in
+                                        var workplace = store.addWorkplace(name: name, nameOnSchedule: nameOnSchedule)
+                                        if closingMinutes != nil {
+                                            workplace.closingMinutes = closingMinutes
+                                            store.updateWorkplace(workplace)
+                                        }
+                                        withAnimation { isShowingNewWorkplace = false }
+                                        requestChange(.workplace(workplace.id))
+                                    },
+                                    onClose: {
+                                        withAnimation { isShowingNewWorkplace = false }
+                                    }
+                                 )
+                                 .transition(.opacity)
+                             } else if isEditingWorkplace, let workplace = selectedWorkplace {
+                                 WorkplaceDialog(
+                                    title: "Edit Workplace",
+                                    saveTitle: "Save Changes",
+                                    initialName: workplace.name,
+                                    initialNameOnSchedule: workplace.nameOnSchedule,
+                                    initialClosingMinutes: workplace.closingMinutes,
+                                    onSave: { name, nameOnSchedule, closingMinutes in
+                                        editWorkplace(workplace.id, name: name, nameOnSchedule: nameOnSchedule,
+                                                      closingMinutes: closingMinutes)
+                                    },
+                                    onClose: {
+                                        withAnimation { isEditingWorkplace = false }
+                                    }
+                                 )
+                                 .transition(.opacity)
+                             }
+                         }
+                         .onAppear {
+                             if selectedWorkplaceID == nil, store.workplaces.count == 1 {
+                                 selectedWorkplaceID = store.workplaces[0].id
+                             }
+                         }
+                         .task(id: RecognitionKey(workplaceID: selectedWorkplaceID, label: confirmedLabel)) {
+                             runRecognition()
+                         }
         // 고친 내용이 사라지기 전 확인
-        .alert(
-            "Discard your changes?",
-            isPresented: Binding(
-                get: { pendingChange != nil },
-                set: { if !$0 { pendingChange = nil } }
-            ),
-            presenting: pendingChange
-        ) { change in
-            Button("Cancel", role: .cancel) { }
-            Button("Continue", role: .destructive) { apply(change) }
-        } message: { _ in
-            Text("Changing the workplace or name will find your shifts again. Changes you've made to the shifts or schedule week will be lost.")
-        }
-        .alert("Your name on the schedule", isPresented: $isTypingName) {
-            TextField("e.g. Park, J.", text: $typedName)
-            Button("Search") {
-                let name = typedName.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { requestChange(.name(name)) }
-            }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("Type your name the way it's written on this schedule.")
-        }
-        .fullScreenCover(isPresented: $isShowingFullImage) {
-            FullImageView(image: image)
-        }
-        .sheet(item: $editorTarget) { target in
-            switch target {
-            case .existing(let shift):
-                ExtractedShiftEditor(
-                    shift: shift,
-                    isNew: false,
-                    onSave: { updated in save(updated) },
-                    onDelete: { delete(shift) }
+                         .alert(
+                            "Discard your changes?",
+                            isPresented: Binding(
+                                get: { pendingChange != nil },
+                                set: { if !$0 { pendingChange = nil } }
+                            ),
+                            presenting: pendingChange
+                         ) { change in
+                             Button("Cancel", role: .cancel) { }
+                             Button("Continue", role: .destructive) { apply(change) }
+                         } message: { _ in
+                             Text("Changing the workplace or name will find your shifts again. Changes you've made to the shifts or schedule week will be lost.")
+                         }
+                         .alert("Your name on the schedule", isPresented: $isTypingName) {
+                             TextField("e.g. Park, J.", text: $typedName)
+                             Button("Search") {
+                                 let name = typedName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                 if !name.isEmpty { requestChange(.name(name)) }
+                             }
+                             Button("Cancel", role: .cancel) { }
+                         } message: {
+                             Text("Type your name the way it's written on this schedule.")
+                         }
+                         .fullScreenCover(isPresented: $isShowingFullImage) {
+                             FullImageView(image: image)
+                         }
+                         .sheet(item: $editorTarget) { target in
+                             switch target {
+                             case .existing(let shift):
+                                 ExtractedShiftEditor(
+                                    shift: shift,
+                                    isNew: false,
+                                    onSave: { updated in save(updated) },
+                                    onDelete: { delete(shift) }
+                                 )
+                             case .new(let shift):
+                                 ExtractedShiftEditor(
+                                    shift: shift,
+                                    isNew: true,
+                                    onSave: { added in save(added) }
+                                 )
+                             }
+                         }
+                         .sheet(isPresented: $isShowingWeekPicker) {
+                             ScheduleWeekSheet(weekStart: scheduleRange?.start ?? .now) { date in
+                                 moveSchedule(toWeekContaining: date)
+                             }
+                         }
+    }
+    
+    // MARK: - 마감 시간 카드 / 안내
+    
+    @ViewBuilder
+    private var closingTimeSection: some View {
+        if let workplace = selectedWorkplace {
+            if openCloseCount > 0 || isEditingClosingTime {
+                // 마감 시간을 모르거나, Change를 눌렀을 때
+                ClosingTimeCard(
+                    workplaceName: workplace.name,
+                    closeShiftCount: openCloseCount + closingFilledIDs.count,
+                    initialMinutes: workplace.closingMinutes,
+                    onSave: { minutes in setClosingTime(minutes) }
                 )
-            case .new(let shift):
-                ExtractedShiftEditor(
-                    shift: shift,
-                    isNew: true,
-                    onSave: { added in save(added) }
-                )
-            }
-        }
-        .sheet(isPresented: $isShowingWeekPicker) {
-            ScheduleWeekSheet(weekStart: scheduleRange?.start ?? .now) { date in
-                moveSchedule(toWeekContaining: date)
+                .padding(.top, 28)
+            } else if !closingFilledIDs.isEmpty, let minutes = workplace.closingMinutes {
+                // 저장된 마감 시간으로 자동 채웠을 때
+                VStack(alignment: .leading, spacing: 6) {
+                    ReviewNote(text: "Shifts marked “Close” end at \(ClosingTime.text(minutes)), \(workplace.name)'s closing time.")
+                    Button("Change closing time") {
+                        isEditingClosingTime = true
+                    }
+                    .font(AppFont.montserrat(12, .medium, relativeTo: .footnote))
+                    .underline()
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 28)
             }
         }
     }
@@ -313,11 +420,31 @@ struct ReviewScheduleView: View {
         }
     }
     
+    /// Edit Workplace 창에서 저장: 직장 정보 고치기 (마감 시간이 바뀌면 CL 근무도 다시 채움)
+    private func editWorkplace(_ id: UUID, name: String, nameOnSchedule: String, closingMinutes: Int?) {
+        guard var latest = store.workplaces.first(where: { $0.id == id }) else { return }
+        let closingChanged = latest.closingMinutes != closingMinutes
+        latest.name = name
+        latest.nameOnSchedule = nameOnSchedule
+        latest.closingMinutes = closingMinutes
+        store.updateWorkplace(latest)
+        withAnimation { isEditingWorkplace = false }
+        
+        if closingChanged, let closingMinutes {
+            setClosingTime(closingMinutes)
+        }
+    }
+    
     // MARK: - 이름으로 찾기
     
     private func runRecognition() {
         hasEdits = false   // 결과를 새로 만들면 고친 내용은 초기화됨
-        
+        isEditingClosingTime = false
+        matchShifts()
+        applyClosingTime()
+    }
+    
+    private func matchShifts() {
         // 1) 사용자가 직접 고른 이름
         if let confirmedLabel {
             result = schedule.extract([confirmedLabel])
@@ -353,6 +480,32 @@ struct ReviewScheduleView: View {
         requiresNameChoice = !result.nameCandidates.isEmpty
     }
     
+    // MARK: - 마감 시간
+    
+    /// 저장된 마감 시간으로 CL 근무의 끝나는 시각 채우기
+    private func applyClosingTime() {
+        closingFilledIDs = []
+        guard let workplace = selectedWorkplace, workplace.closingMinutes != nil else { return }
+        for index in result.shifts.indices where result.shifts[index].end == nil {
+            result.shifts[index].end = workplace.closingDate(after: result.shifts[index].start)
+            closingFilledIDs.insert(result.shifts[index].id)
+        }
+    }
+    
+    /// 카드에서 마감 시간을 고름 → 직장에 저장 + CL 근무 모두 채우기
+    private func setClosingTime(_ minutes: Int) {
+        guard var workplace = selectedWorkplace else { return }
+        workplace.closingMinutes = minutes
+        store.updateWorkplace(workplace)
+        isEditingClosingTime = false
+        
+        for index in result.shifts.indices
+        where result.shifts[index].end == nil || closingFilledIDs.contains(result.shifts[index].id) {
+            result.shifts[index].end = workplace.closingDate(after: result.shifts[index].start)
+            closingFilledIDs.insert(result.shifts[index].id)
+        }
+    }
+    
     // MARK: - 목록 변경
     
     private func save(_ shift: ExtractedShift) {
@@ -362,11 +515,13 @@ struct ReviewScheduleView: View {
             result.shifts.append(shift)
         }
         result.shifts.sort { $0.start < $1.start }
+        closingFilledIDs.remove(shift.id)   // 직접 고친 근무는 마감 시간으로 덮어쓰지 않음
         hasEdits = true
     }
     
     private func delete(_ shift: ExtractedShift) {
         result.shifts.removeAll { $0.id == shift.id }
+        closingFilledIDs.remove(shift.id)
         hasEdits = true
     }
     
@@ -418,6 +573,7 @@ struct ReviewScheduleView: View {
             return Shift(workplace: workplace, start: extracted.start, end: end)
         }
         store.addShifts(newShifts)
+        tutorial.advance(fromAny: [.reviewWorkplace, .reviewName, .reviewShifts, .reviewSave], to: .shiftsAdded)
         onFinish()
     }
 }
@@ -427,6 +583,7 @@ struct ReviewScheduleView: View {
         ReviewScheduleView(image: UIImage(systemName: "tablecells")!, schedule: SampleSchedules.cafeA)
     }
     .environmentObject(ShiftStore.sample)
+    .environmentObject(TutorialController())
 }
 
 #Preview("Restaurant B — overnight") {
@@ -434,4 +591,5 @@ struct ReviewScheduleView: View {
         ReviewScheduleView(image: UIImage(systemName: "tablecells")!, schedule: SampleSchedules.restaurantB)
     }
     .environmentObject(ShiftStore.sample)
+    .environmentObject(TutorialController())
 }

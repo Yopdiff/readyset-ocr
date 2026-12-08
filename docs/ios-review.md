@@ -12,8 +12,8 @@ Store/          ShiftStore (데이터 저장 + 알람/리마인더 다시 맞추
 Logic/          날짜·근무 계산, 이름 비교, 표시용 글자
 Scanning/       사진 → 글자(Vision) → 근무(parser.js)
 Alarms/         Wake-up 알람(AlarmKit), 리마인더(알림)
-Features/       화면: Home, Shifts, AddSchedule, Settings
-DesignSystem/   색, 글꼴, 공통 버튼
+Features/       화면: Home, Shifts, AddSchedule, Settings, Onboarding, Tutorial
+DesignSystem/   색, 글꼴, 공통 버튼, 마스코트(Mascot/)
 Dev/            개발용 화면과 샘플 데이터 (출시 전 삭제)
 ```
 
@@ -66,7 +66,8 @@ Swift Playgrounds 앱은 폴더 안 파일을 전부 컴파일해서, 폴더를 
 
 3. **알람 권한을 묻기 전에 이유를 보여주면 더 좋아요.** 지금은 첫 근무를 추가하면 시스템 권한 창이 바로 떠요.
 
-4. **이 근무만 알람 시간 바꾸기**(피그마 메모)는 아직 없어요. 만들 때는 값을 근무 데이터에 저장하고 `WakeAlarmPlanner`가 쓰게 해야 동기화 때 지워지지 않아요.
+4. **이 근무만 알람 끄기/켜기**는 생겼어요 (Taylor, Home의 NEXT SHIFT 카드). 근무 데이터(`Shift.wakeUpAlarmOff`, `remindersOff`)에 저장되고 `WakeAlarmPlanner.plan`이 걸러서, 동기화 때 지워지지 않아요.
+   **이 근무만 알람 시간 바꾸기**는 아직 없어요. 만들 때도 같은 방식(근무 데이터에 저장 → `WakeAlarmPlanner`가 사용)으로 하면 돼요.
 
 5. **이름 비교 코드가 두 벌이에요.** `Logic/NameMatching.swift`는 `parser.js`의 이름 점수 계산을 Swift로 옮긴 거예요. 한쪽을 고치면 다른 쪽도 같이 고쳐야 해요.
 

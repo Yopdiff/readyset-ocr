@@ -11,6 +11,7 @@ struct ShiftFormView: View {
     var onFinish: (() -> Void)? = nil   // 있으면 저장 후 이 동작 (없으면 이전 화면으로)
     
     @EnvironmentObject private var store: ShiftStore
+    @EnvironmentObject private var tutorial: TutorialController
     @Environment(\.dismiss) private var dismiss
     
     @State private var workplaceID: UUID?
@@ -19,6 +20,7 @@ struct ShiftFormView: View {
     @State private var endTime: Date
     
     @State private var isShowingNewWorkplace = false
+    @State private var isEditingWorkplace = false
     @State private var isConfirmingDelete = false
     @State private var isShowingDuplicateAlert = false
     
@@ -64,6 +66,15 @@ struct ShiftFormView: View {
         workplaceOptions.first { $0.id == workplaceID }
     }
     
+    /// 수정할 수 있는 직장 (삭제된 직장은 수정 불가)
+    private var editableWorkplace: Workplace? {
+        store.workplaces.first { $0.id == workplaceID }
+    }
+    
+    private var isShowingWorkplaceDialog: Bool {
+        isShowingNewWorkplace || isEditingWorkplace
+    }
+    
     private var startDate: Date {
         CalendarMath.combine(day: day, time: startTime)
     }
@@ -104,7 +115,7 @@ struct ShiftFormView: View {
     
     var body: some View {
         Form {
-            Section("Workplace") {
+            Section {
                 Picker("Workplace", selection: $workplaceID) {
                     if workplaceID == nil {
                         Text("Choose").tag(UUID?.none)
@@ -113,9 +124,18 @@ struct ShiftFormView: View {
                         Text(workplace.name).tag(Optional(workplace.id))
                     }
                 }
+                if let editableWorkplace {
+                    Button("Edit \(editableWorkplace.name)") {
+                        withAnimation { isEditingWorkplace = true }
+                    }
+                }
                 Button("+ New workplace") {
                     withAnimation { isShowingNewWorkplace = true }
                 }
+            } header: {
+                Text("Workplace")
+            } footer: {
+                Text("You can also manage workplaces in Settings › Manage workplaces.")
             }
             
             Section {
@@ -130,7 +150,9 @@ struct ShiftFormView: View {
                         Text(isOvernight
                              ? "\(TextFormat.duration(from: startDate, to: endDate)) shift · Ends the next day, \(endDate.shortDayText)."
                              : "\(TextFormat.duration(from: startDate, to: endDate)) shift")
-                        if let wakeUpTime {
+                        if originalShift?.wakeUpAlarmOff == true {
+                            Text("Wake-up alarm is off for this shift.")
+                        } else if let wakeUpTime {
                             Text("Wake-up alarm: \(wakeUpTime.relativeDayTimeText(now: startDate))")
                         } else {
                             Text("No wake-up alarm for this shift.")
@@ -159,7 +181,7 @@ struct ShiftFormView: View {
         }
         .navigationTitle(isEditing ? "Edit Shift" : "Add Shift")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(isShowingNewWorkplace)
+        .navigationBarBackButtonHidden(isShowingWorkplaceDialog)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -172,18 +194,45 @@ struct ShiftFormView: View {
                 workplaceID = store.workplaces[0].id
             }
         }
+        // 튜토리얼 말풍선 (직접 입력 단계)
+        .tutorialOverlay(tutorial, showing: [.manualEntry], isHidden: isShowingWorkplaceDialog)
         .overlay {
             if isShowingNewWorkplace {
                 WorkplaceDialog(
                     title: "Add New Workplace",
                     saveTitle: "Save Workplace",
-                    onSave: { name, nameOnSchedule in
-                        let workplace = store.addWorkplace(name: name, nameOnSchedule: nameOnSchedule)
+                    onSave: { name, nameOnSchedule, closingMinutes in
+                        var workplace = store.addWorkplace(name: name, nameOnSchedule: nameOnSchedule)
+                        if closingMinutes != nil {
+                            workplace.closingMinutes = closingMinutes
+                            store.updateWorkplace(workplace)
+                        }
                         workplaceID = workplace.id
                         withAnimation { isShowingNewWorkplace = false }
                     },
                     onClose: {
                         withAnimation { isShowingNewWorkplace = false }
+                    }
+                )
+                .transition(.opacity)
+            } else if isEditingWorkplace, let workplace = editableWorkplace {
+                WorkplaceDialog(
+                    title: "Edit Workplace",
+                    saveTitle: "Save Changes",
+                    initialName: workplace.name,
+                    initialNameOnSchedule: workplace.nameOnSchedule,
+                    initialClosingMinutes: workplace.closingMinutes,
+                    onSave: { name, nameOnSchedule, closingMinutes in
+                        if var latest = store.workplaces.first(where: { $0.id == workplace.id }) {
+                            latest.name = name
+                            latest.nameOnSchedule = nameOnSchedule
+                            latest.closingMinutes = closingMinutes
+                            store.updateWorkplace(latest)
+                        }
+                        withAnimation { isEditingWorkplace = false }
+                    },
+                    onClose: {
+                        withAnimation { isEditingWorkplace = false }
                     }
                 )
                 .transition(.opacity)
@@ -193,7 +242,7 @@ struct ShiftFormView: View {
             Button("Cancel", role: .cancel) { }
             Button("Delete", role: .destructive) {
                 if let original = originalShift {
-                    store.deleteShift(original.id)   // 알람·리마인더는 저장소가 다시 맞춰요
+                    store.deleteShift(original.id)   // 알람·리마인더는 ShiftStore가 자동으로 다시 맞춤
                 }
                 finish()
             }
@@ -231,6 +280,7 @@ struct ShiftFormView: View {
             store.updateShift(updated)
         }
         // 알람·리마인더는 저장소(ShiftStore)가 저장할 때마다 다시 맞춰요
+        tutorial.advance(from: .manualEntry, to: .shiftsAdded)
         finish()
     }
     
@@ -248,6 +298,7 @@ struct ShiftFormView: View {
         ShiftFormView(mode: .add(.now))
     }
     .environmentObject(ShiftStore.sample)
+    .environmentObject(TutorialController())
 }
 
 #Preview("Edit") {
@@ -255,4 +306,5 @@ struct ShiftFormView: View {
         ShiftFormView(mode: .edit(SampleData.shifts[0]))
     }
     .environmentObject(ShiftStore.sample)
+    .environmentObject(TutorialController())
 }

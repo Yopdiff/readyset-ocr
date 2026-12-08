@@ -100,11 +100,19 @@ struct NextShiftCard: View {
             Divider()
                 .padding(.vertical, 16)
             
+            // 기상 알람: 울릴 수 있는 알람이면 이 근무만 켜기/끄기 스위치, 아니면 없다고 안내
             if let wakeUp {
                 AlarmInfoRow(
                     systemImage: "alarm",
                     title: wakeUp.relativeDayTimeText(now: now),
-                    detail: "Wake-up alarm · \(TextFormat.longDuration(minutes: settings.wakeUpMinutesBefore)) before"
+                    detail: shift.wakeUpAlarmOff
+                    ? "Wake-up alarm · Off for this shift"
+                    : "Wake-up alarm · \(TextFormat.longDuration(minutes: settings.wakeUpMinutesBefore)) before",
+                    isOn: Binding(
+                        get: { !shift.wakeUpAlarmOff },
+                        set: { store.setWakeUpAlarm(isOn: $0, for: shift.id) }
+                    ),
+                    toggleLabel: "Wake-up alarm for this shift"
                 )
             } else {
                 AlarmInfoRow(
@@ -113,10 +121,18 @@ struct NextShiftCard: View {
                 )
             }
             
+            // 리마인더 (전체 설정이 켜져 있을 때만 줄이 보임)
             if let reminder {
                 AlarmInfoRow(
                     systemImage: "bell",
-                    detail: "Shift reminder · \(reminder.relativeDayTimeText(now: now))"
+                    detail: shift.remindersOff
+                    ? "Shift reminder · Off for this shift"
+                    : "Shift reminder · \(reminder.relativeDayTimeText(now: now))",
+                    isOn: Binding(
+                        get: { !shift.remindersOff },
+                        set: { store.setReminders(isOn: $0, for: shift.id) }
+                    ),
+                    toggleLabel: "Shift reminders for this shift"
                 )
                 .padding(.top, 14)
             }
@@ -127,11 +143,17 @@ struct NextShiftCard: View {
     }
 }
 
-// MARK: - 알람/리마인더 한 줄
+// MARK: - 알람/리마인더 한 줄 (isOn을 주면 오른쪽에 켜기/끄기 스위치)
 struct AlarmInfoRow: View {
     let systemImage: String
     var title: String? = nil
     let detail: String
+    var isOn: Binding<Bool>? = nil
+    var toggleLabel: String = ""
+    
+    private var isOff: Bool {
+        isOn.map { !$0.wrappedValue } ?? false
+    }
     
     var body: some View {
         HStack(spacing: 14) {
@@ -142,11 +164,23 @@ struct AlarmInfoRow: View {
                 if let title {
                     Text(title)
                         .font(AppFont.montserrat(15, .bold, relativeTo: .body))
+                        .strikethrough(isOff)
                 }
                 Text(detail)
                     .font(AppFont.montserrat(11, relativeTo: .caption))
             }
+            .opacity(isOff ? 0.45 : 1)
+            
+            Spacer(minLength: 8)
+            
+            if let isOn {
+                Toggle(toggleLabel, isOn: isOn)
+                    .labelsHidden()
+                    .tint(AppColor.primary)
+                    .scaleEffect(0.8)
+            }
         }
+        .animation(.easeInOut(duration: 0.2), value: isOff)
     }
 }
 

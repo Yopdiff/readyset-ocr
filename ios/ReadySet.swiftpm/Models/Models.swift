@@ -12,19 +12,22 @@ struct Workplace: Identifiable, Hashable {
     var nameOnSchedule: String    // 기본 이름 (Manage Workplaces의 Employee name): "Taylor"
     var aliases: [String]         // Review에서 사용자가 고른 이름표들 (자동 매칭용, 화면에는 안 보임)
     var color: WorkplaceColor     // 구분 색상
+    var closingMinutes: Int?      // 마감 시간 (자정부터 몇 분): 22시 = 1320. 모르면 nil
     
     init(
         id: UUID = UUID(),
         name: String,
         nameOnSchedule: String = "",
         aliases: [String] = [],
-        color: WorkplaceColor = .blue
+        color: WorkplaceColor = .blue,
+        closingMinutes: Int? = nil
     ) {
         self.id = id
         self.name = name
         self.nameOnSchedule = nameOnSchedule
         self.aliases = aliases
         self.color = color
+        self.closingMinutes = closingMinutes
     }
 }
 
@@ -34,12 +37,17 @@ struct Shift: Identifiable, Hashable {
     var workplace: Workplace
     var start: Date               // 근무 시작 (날짜 + 시간)
     var end: Date                 // 근무 종료 (밤샘 근무면 다음 날)
+    var wakeUpAlarmOff: Bool      // 이 근무만 기상 알람 끔
+    var remindersOff: Bool        // 이 근무만 리마인더 끔
     
-    init(id: UUID = UUID(), workplace: Workplace, start: Date, end: Date) {
+    init(id: UUID = UUID(), workplace: Workplace, start: Date, end: Date,
+         wakeUpAlarmOff: Bool = false, remindersOff: Bool = false) {
         self.id = id
         self.workplace = workplace
         self.start = start
         self.end = end
+        self.wakeUpAlarmOff = wakeUpAlarmOff
+        self.remindersOff = remindersOff
     }
 }
 

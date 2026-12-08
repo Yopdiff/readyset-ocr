@@ -4,9 +4,10 @@ struct HomeView: View {
     let shifts: [Shift]
     var onOpenCalendar: (Date) -> Void = { _ in }   // NEXT SHIFT › 눌렀을 때
     var onOpenList: () -> Void = { }                // See all › 눌렀을 때
-    
+
+    @EnvironmentObject private var tutorial: TutorialController
     @State private var isShowingAddSchedule = false
-    
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -19,6 +20,11 @@ struct HomeView: View {
             }
             .background(AppColor.background)
             .toolbar(.hidden, for: .navigationBar)
+            .tutorialOverlay(tutorial, showing: [.addSchedule, .shiftsAdded]) { step in
+                if step == .shiftsAdded {
+                    tutorial.goToSettings()
+                }
+            }
             .navigationDestination(isPresented: $isShowingAddSchedule) {
                 AddScheduleView(onFinish: { isShowingAddSchedule = false })
             }
@@ -35,44 +41,53 @@ struct HomeView: View {
             HomeHeader(
                 date: now,
                 isDayOff: !ShiftSchedule.hasShift(in: shifts, on: now),
-                onAddTapped: { isShowingAddSchedule = true }
+                onAddTapped: openAddSchedule
             )
             .padding(.top, 24)
-            
+
             if let nextShift {
                 // 근무가 있을 때
                 NextShiftCard(shift: nextShift, now: now) {
                     onOpenCalendar(nextShift.start)
                 }
                 .padding(.top, 24)
-                
+
                 if !upcoming.isEmpty {
                     UpcomingShiftsSection(shifts: upcoming, onSeeAll: onOpenList)
                         .padding(.top, 28)
                 }
-                
-                AddScheduleButton { isShowingAddSchedule = true }
+
+                AddScheduleButton(action: openAddSchedule)
+                    .tutorialTarget(.addScheduleButton)
                     .padding(.top, 20)
             } else {
                 // 근무가 없을 때
                 EmptyShiftsView()
                     .padding(.top, 64)
-                
+
                 PrimaryButton(title: "Add your first schedule", systemImage: "plus") {
-                    isShowingAddSchedule = true
+                    openAddSchedule()
                 }
+                .tutorialTarget(.addScheduleButton)
                 .padding(.top, 40)
             }
         }
+    }
+
+    private func openAddSchedule() {
+        tutorial.advance(from: .addSchedule, to: .choosePhoto)
+        isShowingAddSchedule = true
     }
 }
 
 #Preview("With shifts") {
     HomeView(shifts: SampleData.shifts)
-         .environmentObject(ShiftStore.sample)
+        .environmentObject(ShiftStore.sample)
+        .environmentObject(TutorialController())
 }
 
 #Preview("Empty") {
     HomeView(shifts: [])
-         .environmentObject(ShiftStore.sample)
+        .environmentObject(ShiftStore.sample)
+        .environmentObject(TutorialController())
 }

@@ -23,6 +23,8 @@ enum WakeAlarmPlanner {
     /// 이 근무의 Wake-up 알람 시각. 알람이 없으면 nil
     /// - 알람 시각이 이미 지남
     /// - 알람 시각에 다른 근무 중이거나, 그 근무가 끝난 지 1시간이 안 됨 (깨어 있음)
+    /// "이 근무만 알람 끔"(`wakeUpAlarmOff`)은 여기서 보지 않아요:
+    /// 화면은 꺼진 알람도 시각에 줄을 그어 보여줘야 해서, 끄기는 `plan`에서만 걸러요.
     static func wakeUpTime(for shift: Shift, among shifts: [Shift], settings: AlarmSettings, now: Date = .now) -> Date? {
         let wakeTime = AlarmCalculator.wakeUpTime(for: shift, settings: settings)
         guard wakeTime > now else { return nil }
@@ -36,11 +38,13 @@ enum WakeAlarmPlanner {
         return isAwake ? nil : wakeTime
     }
 
+    /// 실제로 예약할 알람들 (사용자가 이 근무만 끈 알람은 빼고)
     static func plan(shifts: [Shift], settings: AlarmSettings, now: Date = .now) -> [PlannedWakeAlarm] {
         let horizon = now.addingTimeInterval(Double(lookAheadDays) * 24 * 3600)
 
         return shifts
             .sorted { $0.start < $1.start }
+            .filter { !$0.wakeUpAlarmOff }
             .compactMap { shift in
                 guard let fireDate = wakeUpTime(for: shift, among: shifts, settings: settings, now: now),
                       fireDate <= horizon
