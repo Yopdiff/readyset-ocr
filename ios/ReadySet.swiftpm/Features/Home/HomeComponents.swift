@@ -108,7 +108,9 @@ struct NextShiftCard: View {
                     title: wakeUp.relativeDayTimeText(now: now),
                     detail: shift.wakeUpAlarmOff
                     ? "Wake-up alarm · Off for this shift"
-                    : "Wake-up alarm · \(TextFormat.longDuration(minutes: settings.wakeUpMinutesBefore)) before",
+                    : WakeAlarmPlanner.isWithinScheduleWindow(wakeUp, now: now)
+                    ? "Wake-up alarm · \(TextFormat.longDuration(minutes: settings.wakeUpMinutesBefore)) before"
+                    : "Wake-up alarm · \(WakeAlarmPlanner.laterNote)",
                     isOn: Binding(
                         get: { !shift.wakeUpAlarmOff },
                         set: { store.setWakeUpAlarm(isOn: $0, for: shift.id) }
@@ -139,7 +141,12 @@ struct NextShiftCard: View {
             }
 
             // 권한이 없으면 알람·리마인더가 조용히 안 울려요 → 꼭 알려 주기
-            if store.alarmAccess == .denied {
+            if store.isUsingTemporaryStorage {
+                // 저장소를 못 열면 알람 예약을 아예 안 해요 → 알림창 한 번으로 끝내지 않고 계속 보여주기
+                PermissionWarningRow(text: "Your shifts can't be saved right now, so wake-up alarms aren't set. Close and reopen the app.",
+                                     showsSettingsButton: false)
+                    .padding(.top, 14)
+            } else if store.alarmAccess == .denied {
                 PermissionWarningRow(text: "Wake-up alarms are turned off for ReadySet. Allow alarms in Settings so they can ring.")
                     .padding(.top, 14)
             } else if store.alarmAccess == .unavailable {

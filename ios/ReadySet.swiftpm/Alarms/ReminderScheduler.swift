@@ -45,8 +45,11 @@ enum ReminderScheduler {
         }
         guard status == .authorized || status == .provisional else { return access(status) }
         
+        // 권한 창에서 기다린 시간만큼 늦게 울리지 않게, 예약 직전 시각으로 다시 계산
+        let sendTime = Date.now
+        
         // 5. 60개까지만 예약
-        for plan in plans.prefix(maxPending) {
+        for plan in plans.filter({ $0.fireDate > sendTime }).prefix(maxPending) {
             let content = UNMutableNotificationContent()
             content.title = "Upcoming shift"
             content.body = message(for: plan.shift, minutes: plan.minutes)
@@ -55,7 +58,7 @@ enum ReminderScheduler {
             // "지금부터 몇 초 뒤"로 예약: 시간대를 바꿔도 근무 시작 기준으로 정확히 울려요
             // (날짜·시각으로 예약하면 시간대가 바뀌었을 때 엉뚱한 시각에 울려요)
             let trigger = UNTimeIntervalNotificationTrigger(
-                timeInterval: max(1, plan.fireDate.timeIntervalSince(now)), repeats: false)
+                timeInterval: max(1, plan.fireDate.timeIntervalSince(sendTime)), repeats: false)
             
             let request = UNNotificationRequest(
                 identifier: "\(prefix)\(plan.shift.id)-\(plan.minutes)",
@@ -68,7 +71,7 @@ enum ReminderScheduler {
     
     private static func access(_ status: UNAuthorizationStatus) -> AccessState {
         switch status {
-        case .authorized, .provisional, .ephemeral: .allowed
+        case .authorized, .provisional: .allowed
         case .denied: .denied
         default: .unknown
         }

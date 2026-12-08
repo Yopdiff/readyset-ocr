@@ -16,6 +16,16 @@ final class ShiftStore: ObservableObject {
     /// 알람(AlarmKit)·알림 권한 상태: 거절됐으면 화면에서 알려 줘요 (조용히 안 울리면 안 되니까)
     @Published private(set) var alarmAccess: AccessState = .unknown
     @Published private(set) var reminderAccess: AccessState = .unknown
+    
+    /// 알람이 지금 실제로 걸리지 않는 이유 (nil이면 정상). 모든 화면이 같은 문구를 쓰도록 한 곳에서 정해요.
+    var alarmsNotSetReason: String? {
+        if isUsingTemporaryStorage { return "Not set: your shifts can't be saved right now" }
+        switch alarmAccess {
+        case .denied:      return "Not set: alarms are off in Settings"
+        case .unavailable: return "Not set in this test build"
+        case .unknown, .allowed: return nil
+        }
+    }
 
     private let container: ModelContainer?                    // nil이면 저장 안 함 (프리뷰용)
     private var context: ModelContext? { container?.mainContext }
@@ -297,8 +307,9 @@ final class ShiftStore: ObservableObject {
         syncTask = Task { [weak self] in
             await previous?.value
             guard let self else { return }
-            let reminders = await ReminderScheduler.sync(shifts: self.shifts, settings: self.alarmSettings)
+            // 알람(앱의 핵심)을 먼저: 권한 창이 연달아 뜰 때 더 중요한 알람 권한을 먼저 묻게
             let alarms = await WakeAlarmSync.sync(shifts: self.shifts, settings: self.alarmSettings)
+            let reminders = await ReminderScheduler.sync(shifts: self.shifts, settings: self.alarmSettings)
             self.reminderAccess = reminders
             self.alarmAccess = alarms
         }

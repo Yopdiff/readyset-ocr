@@ -38,16 +38,22 @@ enum WakeAlarmPlanner {
         return isAwake ? nil : wakeTime
     }
 
+    /// 지금 예약되는 범위 안인지. 이보다 먼 알람은 앱을 열 때 예약돼요 (백그라운드에서 다시 예약하지 않음)
+    static func isWithinScheduleWindow(_ fireDate: Date, now: Date = .now) -> Bool {
+        fireDate <= now.addingTimeInterval(Double(lookAheadDays) * 24 * 3600)
+    }
+    
+    /// 화면에 붙일 짧은 안내: 14일보다 먼 알람
+    static let laterNote = "Set when you open the app closer to the day"
+    
     /// 실제로 예약할 알람들 (사용자가 이 근무만 끈 알람은 빼고)
     static func plan(shifts: [Shift], settings: AlarmSettings, now: Date = .now) -> [PlannedWakeAlarm] {
-        let horizon = now.addingTimeInterval(Double(lookAheadDays) * 24 * 3600)
-
-        return shifts
+        shifts
             .sorted { $0.start < $1.start }
             .filter { !$0.wakeUpAlarmOff }
             .compactMap { shift in
                 guard let fireDate = wakeUpTime(for: shift, among: shifts, settings: settings, now: now),
-                      fireDate <= horizon
+                      isWithinScheduleWindow(fireDate, now: now)
                 else { return nil }
                 return PlannedWakeAlarm(
                     shiftID: shift.id,

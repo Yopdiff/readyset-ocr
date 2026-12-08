@@ -95,6 +95,11 @@ final class TutorialController: ObservableObject {
         let defaults = UserDefaults.standard
         guard defaults.bool(forKey: AppStorageKey.tutorialPending) else { return }
         let saved = defaults.string(forKey: Self.stepKey).flatMap(TutorialStep.init(rawValue:)) ?? .addSchedule
+        // 마지막 "다 됐어요" 말풍선은 Settings에만 떠요 → 다시 켰을 때 엉뚱한 때 뜨지 않게 그냥 끝내기
+        if saved == .finished {
+            end()
+            return
+        }
         step = Self.resumableStep(saved)
     }
 
