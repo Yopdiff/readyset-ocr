@@ -45,7 +45,7 @@ enum TutorialStep: String, CaseIterable {
         case .manualEntry:     "No problem! Fill in your shift and tap Save."
         case .shiftsAdded:     "Your shifts are in! Next, let’s set up your alarms."
         case .wakeUpAlarm:     "Your wake-up alarm rings before each shift. Tap here anytime to change when."
-        case .reminders:       "I’ll also remind you before your shifts. Allow notifications so you don’t miss them."
+        case .reminders:       "I’ll also remind you before your shifts. Tap here anytime to change when, or to check notifications are on."
         case .finished:        name.isEmpty ? "You’re all set!" : "You’re all set, \(name)!"
         }
     }
@@ -55,7 +55,7 @@ enum TutorialStep: String, CaseIterable {
         switch self {
         case .reviewWorkplace, .reviewName, .reviewShifts, .wakeUpAlarm: "Next"
         case .shiftsAdded:  "Set up alarms"
-        case .reminders:    "Allow notifications"
+        case .reminders:    "Next"
         case .finished:     "Done"
         default:            nil
         }

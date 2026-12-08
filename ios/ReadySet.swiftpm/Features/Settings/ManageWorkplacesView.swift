@@ -35,7 +35,8 @@ struct ManageWorkplacesView: View {
                         WorkplaceRow(
                             workplace: workplace,
                             onEdit: { show(.edit(workplace)) },
-                            onDelete: { show(.delete(workplace)) }
+                            onDelete: { show(.delete(workplace)) },
+                            onRemoveAlias: { label in store.removeAlias(label, from: workplace.id) }
                         )
                     }
                     
@@ -111,8 +112,13 @@ struct ManageWorkplacesView: View {
         case .delete(let workplace):
             DeleteWorkplaceDialog(
                 workplaceName: workplace.name,
+                futureShiftCount: store.futureShifts(of: workplace.id).count,
                 onDelete: {
                     store.deleteWorkplace(workplace.id)
+                    close()
+                },
+                onDeleteWithShifts: {
+                    store.deleteWorkplace(workplace.id, deleteFutureShifts: true)
                     close()
                 },
                 onClose: close
@@ -134,6 +140,7 @@ struct WorkplaceRow: View {
     let workplace: Workplace
     let onEdit: () -> Void
     let onDelete: () -> Void
+    var onRemoveAlias: (String) -> Void = { _ in }
     
     /// "Employee name: Taylor · Closes 10:00 PM"
     private var detailText: String {
@@ -147,32 +154,43 @@ struct WorkplaceRow: View {
     }
     
     var body: some View {
-        HStack(spacing: 12) {
-            Button(action: onEdit) {
-                HStack(spacing: 12) {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 14, weight: .medium))
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        WorkplaceLabel(workplace: workplace, font: AppFont.montserrat(14, .semibold, relativeTo: .subheadline))
-                        Text(detailText)
-                            .font(AppFont.montserrat(11, relativeTo: .caption))
-                            .foregroundStyle(AppColor.primary.opacity(0.7))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                Button(action: onEdit) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 14, weight: .medium))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            WorkplaceLabel(workplace: workplace, font: AppFont.montserrat(14, .semibold, relativeTo: .subheadline))
+                            Text(detailText)
+                                .font(AppFont.montserrat(11, relativeTo: .caption))
+                                .foregroundStyle(AppColor.primary.opacity(0.7))
+                        }
+                        Spacer()
                     }
-                    Spacer()
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Edit workplace")
+                .buttonStyle(.plain)
+                .accessibilityHint("Edit workplace")
             
-            Button(action: onDelete) {
-                Image(systemName: "trash")
-                    .font(.system(size: 15))
-                    .frame(width: 36, height: 36)
+                Button(action: onDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 15))
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Delete \(workplace.name)")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Delete \(workplace.name)")
+            // 근무표에서 "나"라고 고른 이름들 (자동 매칭에 쓰임). 잘못 고른 이름을 여기서 지울 수 있어요
+            if !workplace.aliases.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Names we look for on this schedule")
+                        .font(AppFont.montserrat(11, .medium, relativeTo: .caption))
+                        .foregroundStyle(AppColor.primary.opacity(0.7))
+                    FlowChips(labels: workplace.aliases, onRemove: onRemoveAlias)
+                }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -185,4 +203,35 @@ struct WorkplaceRow: View {
         ManageWorkplacesView()
     }
     .environmentObject(ShiftStore.sample)
+}
+
+// MARK: - 지울 수 있는 이름표들 (줄이 넘치면 다음 줄로)
+struct FlowChips: View {
+    let labels: [String]
+    let onRemove: (String) -> Void
+    
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 6, alignment: .leading)],
+                  alignment: .leading, spacing: 6) {
+            ForEach(labels, id: \.self) { label in
+                Button {
+                    onRemove(label)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(label)
+                            .lineLimit(1)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .font(AppFont.montserrat(12, relativeTo: .caption))
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 28)
+                    .overlay(Capsule().stroke(AppColor.muted, lineWidth: 1))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Stop looking for \(label)")
+            }
+        }
+    }
 }

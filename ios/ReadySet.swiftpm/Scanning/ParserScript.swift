@@ -539,7 +539,9 @@ enum ParserScript {
     let headers = dated.filter((x) => x.dates.length >= 3).map((x) => ({ line: x.line, dates: x.dates }));
     if (!headers.length) {
       // no dates in the header? try weekday names (SUN MON TUE ...) and date them from the chosen week
-      const wk = findWeekdayHeader(lines, opts.weekOf || ref);
+      // with no week chosen yet, assume NEXT week: schedules are usually posted for the week ahead
+      // (the app asks the user to confirm the dates either way)
+      const wk = findWeekdayHeader(lines, opts.weekOf || new Date(ref.getTime() + 7 * 24 * 3600 * 1000));
       if (wk) { headers = [wk]; out.datesAssumed = true; out.weekStart = wk.dates[0].date; }
     }
     if (headers.length) {

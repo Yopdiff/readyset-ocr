@@ -176,3 +176,17 @@ test('.ics gives two different shifts on the same day and start time different U
   const uids = ics.match(/^UID:.*$/gm);
   assert.equal(new Set(uids).size, 2);
 });
+
+// ---------------------------------------------------------------- policy: weekday-only schedules
+
+test('a schedule with weekday names only defaults to NEXT week (posted schedules are for next week)', () => {
+  const words = [
+    ...row(0, '', ['SUN', 'MON', 'TUE', 'WED']),
+    ...row(30, 'Jamie Park', ['OFF', '9-5', 'OFF', '10-6']),
+  ];
+  // Tue Oct 20, 2026 → this week starts Sun Oct 18, next week Sun Oct 25
+  const out = RS.extractShifts(words, { names: ['Jamie Park'], refDate: REF });
+  assert.equal(out.datesAssumed, true);
+  assert.equal(out.weekStart, '2026-10-25');
+  assert.deepEqual(shiftsOf(out), ['2026-10-26 09:00-17:00', '2026-10-28 10:00-18:00']);
+});

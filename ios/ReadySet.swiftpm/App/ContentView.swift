@@ -39,6 +39,12 @@ struct ContentView: View {
                 store.refreshReminders()
             }
         }
+        // 이미 근무·직장이 있는 사람(업데이트한 기존 사용자)은 온보딩을 건너뛰어요
+        .task {
+            if !hasCompletedOnboarding, !store.shifts.isEmpty || !store.workplaces.isEmpty {
+                hasCompletedOnboarding = true
+            }
+        }
         // 온보딩 끝 → (Show me how를 눌렀다면) 튜토리얼 시작
         .onChange(of: hasCompletedOnboarding) { _, completed in
             if completed {

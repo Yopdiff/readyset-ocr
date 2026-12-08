@@ -23,12 +23,12 @@ enum ReminderScheduler {
         
         var status = await center.notificationSettings().authorizationStatus
         
-        // 2. 리마인더가 꺼져 있으면 여기서 끝
-        guard settings.remindersEnabled else { return access(status) }
+        // 2. "앱을 열어 알람을 이어가세요" 알림이 필요한지 (리마인더 설정과 상관없이: 알람을 지키는 용도)
+        let keepAliveDate = keepAliveFireDate(shifts: shifts, settings: settings, now: now)
         
-        // 3. 앞으로 울릴 알림 목록 만들기 (가까운 순서)
+        // 3. 앞으로 울릴 리마인더 목록 만들기 (가까운 순서). 리마인더가 꺼져 있으면 없음
         var plans: [(shift: Shift, minutes: Int, fireDate: Date)] = []
-        for shift in shifts where !shift.remindersOff {
+        for shift in shifts where settings.remindersEnabled && !shift.remindersOff {
             for minutes in settings.reminderMinutesBefore {
                 let fireDate = shift.start.addingTimeInterval(-Double(minutes) * 60)
                 if fireDate > now {
@@ -39,7 +39,7 @@ enum ReminderScheduler {
         plans.sort { $0.fireDate < $1.fireDate }
         
         // 4. 권한: 보낼 리마인더가 있을 때 처음 물어보기. 허용되지 않았으면 여기서 끝
-        if status == .notDetermined, !plans.isEmpty {
+        if status == .notDetermined, !plans.isEmpty || keepAliveDate != nil {
             _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
             status = await center.notificationSettings().authorizationStatus
         }
@@ -48,8 +48,19 @@ enum ReminderScheduler {
         // 권한 창에서 기다린 시간만큼 늦게 울리지 않게, 예약 직전 시각으로 다시 계산
         let sendTime = Date.now
         
-        // 5. 60개까지만 예약
-        for plan in plans.filter({ $0.fireDate > sendTime }).prefix(maxPending) {
+        // 5. 앱을 열어 달라는 알림 (14일 너머 근무가 있을 때만)
+        if let keepAliveDate, keepAliveDate > sendTime {
+            let content = UNMutableNotificationContent()
+            content.title = "Keep your wake-up alarms coming"
+            content.body = "Open ReadySet. Alarms are set up to 2 weeks ahead, and your later shifts don't have alarms yet."
+            content.sound = .default
+            let trigger = UNTimeIntervalNotificationTrigger(
+                timeInterval: keepAliveDate.timeIntervalSince(sendTime), repeats: false)
+            try? await center.add(UNNotificationRequest(identifier: keepAliveID, content: content, trigger: trigger))
+        }
+        
+        // 6. 리마인더는 나머지 자리만큼 (iPhone 한도 안에서)
+        for plan in plans.filter({ $0.fireDate > sendTime }).prefix(maxPending - 1) {
             let content = UNMutableNotificationContent()
             content.title = "Upcoming shift"
             content.body = message(for: plan.shift, minutes: plan.minutes)
@@ -67,6 +78,23 @@ enum ReminderScheduler {
             try? await center.add(request)
         }
         return .allowed
+    }
+    
+    /// 이 앱이 예약한 알림인 걸 알도록 같은 앞부분을 써요 (다시 맞출 때 함께 지워짐)
+    private static let keepAliveID = prefix + "keep-alarms-coming"
+    
+    /// 앱을 오래 안 열면 14일 너머 근무엔 알람이 안 걸려요 → 그 전에 앱을 열라고 알리는 시각.
+    /// 14일 너머에 알람이 필요한 근무가 있을 때만, 12일 뒤 저녁 7시. 앱을 열 때마다 다시 뒤로 밀려요.
+    static func keepAliveFireDate(shifts: [Shift], settings: AlarmSettings, now: Date = .now,
+                                  calendar: Calendar = .current) -> Date? {
+        let needsLater = shifts.contains { shift in
+            !shift.wakeUpAlarmOff
+            && !WakeAlarmPlanner.isWithinScheduleWindow(AlarmCalculator.wakeUpTime(for: shift, settings: settings), now: now)
+        }
+        guard needsLater,
+              let day = calendar.date(byAdding: .day, value: WakeAlarmPlanner.lookAheadDays - 2, to: now)
+        else { return nil }
+        return calendar.date(bySettingHour: 19, minute: 0, second: 0, of: day)
     }
     
     private static func access(_ status: UNAuthorizationStatus) -> AccessState {
