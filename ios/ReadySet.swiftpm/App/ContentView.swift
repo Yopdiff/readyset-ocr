@@ -12,13 +12,13 @@ struct ContentView: View {
     @State private var selectedTab: AppTab = .home
     @State private var shiftsMode: ShiftsMode = .calendar
     @State private var shiftsFocusDate: Date = .now
+    @State private var hasSeenSaveWarning = false
     
     @StateObject private var store = ShiftStore.persistent()   // 기기에 저장된 데이터
     @StateObject private var tutorial = TutorialController()   // 튜토리얼 진행 상태
     @Environment(\.scenePhase) private var scenePhase          // 앱이 화면에 있는지
     @AppStorage(AppStorageKey.hasCompletedOnboarding) private var hasCompletedOnboarding = false
     @State private var hasSeenStorageWarning = false
-    @State private var hasSeenSaveWarning = false
     
     var body: some View {
         ZStack {
