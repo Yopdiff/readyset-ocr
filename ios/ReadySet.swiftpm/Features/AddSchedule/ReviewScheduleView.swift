@@ -557,7 +557,7 @@ struct ReviewScheduleView: View {
             baseDay = result.weekStart ?? .now
         }
         let start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: baseDay) ?? baseDay
-        return ExtractedShift(start: start, end: start.addingTimeInterval(8 * 60 * 60))
+        return ExtractedShift(start: start, end: start.addingTimeInterval(ShiftDefaults.length))
     }
     
     private func moveSchedule(toWeekContaining date: Date) {

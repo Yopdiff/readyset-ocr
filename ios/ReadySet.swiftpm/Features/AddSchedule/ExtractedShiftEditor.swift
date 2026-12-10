@@ -23,6 +23,7 @@ struct ExtractedShiftEditor: View {
     @State private var day: Date
     @State private var startTime: Date
     @State private var endTime: Date
+    @State private var shiftLength: TimeInterval     // 시작을 옮길 때 지킬 근무 길이
     
     @Environment(\.dismiss) private var dismiss
     
@@ -39,7 +40,9 @@ struct ExtractedShiftEditor: View {
         _day = State(initialValue: shift.start)
         _startTime = State(initialValue: shift.start)
         // 종료 시간이 없으면(마감) 일단 시작 8시간 뒤로 채워 둠
-        _endTime = State(initialValue: shift.end ?? shift.start.addingTimeInterval(8 * 60 * 60))
+        let end = shift.end ?? shift.start.addingTimeInterval(ShiftDefaults.length)
+        _endTime = State(initialValue: end)
+        _shiftLength = State(initialValue: end.timeIntervalSince(shift.start))
     }
     
     // MARK: 계산 값
@@ -124,6 +127,14 @@ struct ExtractedShiftEditor: View {
             }
         }
         .presentationDetents([.medium, .large])
+        // 시작을 바꾸면 종료도 같은 길이만큼 따라 움직여요. 종료를 직접 바꾸면 그 길이를 기억해요
+        // (3시간은 처음 기본값일 뿐: 1시간으로 줄이면 그 뒤로도 1시간을 지켜요)
+        .onChange(of: startTime) { _, newStart in
+            endTime = newStart.addingTimeInterval(shiftLength)
+        }
+        .onChange(of: endTime) { _, _ in
+            shiftLength = endDate.timeIntervalSince(startDate)
+        }
     }
 }
 
