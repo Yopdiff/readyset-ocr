@@ -235,7 +235,7 @@ struct ShiftDetailRow: View {
                 if shift.wakeUpAlarmOff {
                     // Home 카드나 근무 편집 화면에서 이 근무만 끈 경우
                     Label("Wake-up alarm off for this shift", systemImage: "alarm")
-                } else if let reason = store.alarmsNotSetReason {
+                } else if let reason = store.alarmNotSetReason(for: shift.id) {
                     // 화면에 시각만 보이고 실제로는 안 걸려 있으면 안 돼요
                     Label("Wake-up alarm \(wakeUp.shortTimeText) · \(reason)", systemImage: "alarm")
                 } else if !WakeAlarmPlanner.isWithinScheduleWindow(wakeUp, now: now) {

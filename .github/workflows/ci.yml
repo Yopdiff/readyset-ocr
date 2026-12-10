@@ -1,0 +1,58 @@
+# Runs on every push. The repo is public, so GitHub's macOS machines are free:
+# this is how the iPhone app gets compiled without anyone needing a Mac.
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  parser:
+    name: Parser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # no npm install: the tests use cached OCR output and Node's own test runner
+      - run: npm test
+        working-directory: web
+
+  ios:
+    name: iPhone app tests and build
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift logic tests (alarms, saving, dates, parser)
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee "$RUNNER_TEMP/test.log"
+          # show the count on the run page, and fail if no test actually ran
+          SUMMARY=$(grep -E "Executed [1-9][0-9]* tests?" "$RUNNER_TEMP/test.log" | tail -1)
+          [ -n "$SUMMARY" ] && echo "::notice title=Swift tests::$SUMMARY"
+        working-directory: ios
+      - name: Show Xcode version and schemes
+        run: |
+          xcodebuild -version
+          xcodebuild -list
+        working-directory: ios/ReadySet.swiftpm
+      - name: Build for the simulator (no signing)
+        run: |
+          set -o pipefail
+          SCHEME=$(xcodebuild -list -json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("workspace") or d.get("project"))["schemes"][0])')
+          echo "Scheme: $SCHEME"
+          xcodebuild build -scheme "$SCHEME" -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO ARCHS=arm64 2>&1 \
+            | tee "$RUNNER_TEMP/build.log" | grep -E "error:|warning: .*\.swift|\*\* BUILD|^xcodebuild" || true
+          grep -q "BUILD SUCCEEDED" "$RUNNER_TEMP/build.log" || { tail -60 "$RUNNER_TEMP/build.log"; exit 1; }
+        working-directory: ios/ReadySet.swiftpm

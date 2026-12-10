@@ -188,7 +188,7 @@ struct ShiftFormView: View {
             } footer: {
                 if !isWakeUpAlarmOn {
                     Text("The wake-up alarm is off for this shift.")
-                } else if let wakeUpTime, let reason = store.alarmsNotSetReason {
+                } else if let wakeUpTime, let reason = store.alarmNotSetReason(for: originalShift?.id) {
                     Text("Wake-up alarm: \(wakeUpTime.relativeDayTimeText(now: startDate)). \(reason).")
                 } else if let wakeUpTime, !WakeAlarmPlanner.isWithinScheduleWindow(wakeUpTime) {
                     Text("Wake-up alarm: \(wakeUpTime.relativeDayTimeText(now: startDate)). \(WakeAlarmPlanner.laterNote).")

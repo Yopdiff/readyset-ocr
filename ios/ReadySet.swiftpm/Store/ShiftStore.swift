@@ -27,52 +27,77 @@ final class ShiftStore: ObservableObject {
         }
     }
 
+    /// 알람 권한은 있는데 예약에 실패한 근무들. 앱을 열 때마다 다시 시도해요
+    @Published private(set) var failedAlarmShiftIDs: Set<UUID> = []
+    /// 지웠어야 할 알람을 못 지워서, 엉뚱한 때 울릴 수 있는지
+    @Published private(set) var hasLeftoverAlarm = false
+    /// 예약하지 못한 리마인더가 있는지
+    @Published private(set) var hasFailedReminders = false
+    /// 마지막 변경을 기기에 저장하지 못했는지 (앱을 닫으면 사라질 수 있음)
+    @Published private(set) var hasUnsavedChanges = false
+    
+    /// 이 근무의 알람이 걸리지 않은 이유 (전체 이유 + 이 근무만 예약에 실패한 경우). nil이면 정상
+    func alarmNotSetReason(for shiftID: UUID?) -> String? {
+        if let alarmsNotSetReason { return alarmsNotSetReason }
+        if let shiftID, failedAlarmShiftIDs.contains(shiftID) { return "Not set: something went wrong" }
+        return nil
+    }
+    
     private let container: ModelContainer?                    // nil이면 저장 안 함 (프리뷰용)
     private var context: ModelContext? { container?.mainContext }
-    private var syncTask: Task<Void, Never>?                  // 리마인더 다시 맞추는 작업
+    private let syncer: AlarmSyncer?                          // nil이면 알람·리마인더를 건드리지 않음
+    private let defaults: UserDefaults
+    private let save: (ModelContext) throws -> Void           // 테스트에서 저장 실패를 흉내 낼 수 있게
+    private var syncTask: Task<Void, Never>?                  // 알람·리마인더 다시 맞추는 작업
     
     // MARK: - 만들기
     
     /// 메모리에만 있는 저장소 (프리뷰·테스트용, 저장 안 함)
     init(shifts: [Shift] = [], workplaces: [Workplace] = [], alarmSettings: AlarmSettings = AlarmSettings()) {
         self.container = nil
+        self.syncer = nil
+        self.defaults = .standard
+        self.save = { try $0.save() }
         self.shifts = shifts
         self.workplaces = workplaces
         self.alarmSettings = alarmSettings
     }
     
-    /// 기기에 저장된 데이터로 시작
-    private init(container: ModelContainer) {
-        self.container = container
+    /// 기기에 저장된 데이터로 시작. 하나라도 읽지 못하면 실패해요:
+    /// "근무 없음"으로 시작하면 이미 예약된 알람을 전부 취소해 버리기 때문이에요.
+    init(container: ModelContainer, syncer: AlarmSyncer, defaults: UserDefaults = .standard,
+         save: @escaping (ModelContext) throws -> Void = { try $0.save() }) throws {
         let context = container.mainContext
+        let workplaceRecords = try context.fetch(
+            FetchDescriptor<WorkplaceRecord>(sortBy: [SortDescriptor(\.createdAt)]))
+        let shiftRecords = try context.fetch(
+            FetchDescriptor<ShiftRecord>(sortBy: [SortDescriptor(\.start)]))
         
-        let workplaceRecords = (try? context.fetch(
-            FetchDescriptor<WorkplaceRecord>(sortBy: [SortDescriptor(\.createdAt)])
-        )) ?? []
-        let shiftRecords = (try? context.fetch(
-            FetchDescriptor<ShiftRecord>(sortBy: [SortDescriptor(\.start)])
-        )) ?? []
-        
+        self.container = container
+        self.syncer = syncer
+        self.defaults = defaults
+        self.save = save
         self.workplaces = workplaceRecords
             .filter { !$0.isArchived }
             .map { Workplace(record: $0) }
-        self.shifts = shiftRecords.compactMap { record in
-            guard let workplace = record.workplace else { return nil }
-            return Shift(id: record.id, workplace: Workplace(record: workplace),
-                         start: record.start, end: record.end,
-                         wakeUpAlarmOff: record.wakeUpAlarmOff, remindersOff: record.remindersOff)
+        self.shifts = shiftRecords.map { record in
+            // 직장 연결이 끊긴 근무도 버리지 않아요 (버리면 그 근무의 알람이 조용히 사라져요)
+            Shift(id: record.id,
+                  workplace: record.workplace.map { Workplace(record: $0) } ?? Workplace(name: "Unknown workplace"),
+                  start: record.start, end: record.end,
+                  wakeUpAlarmOff: record.wakeUpAlarmOff, remindersOff: record.remindersOff)
         }
-        self.alarmSettings = Self.loadAlarmSettings()
+        self.alarmSettings = Self.loadAlarmSettings(from: defaults)
         
         scheduleReminderSync()    // 앱을 켤 때 한 번 맞추기
     }
     
-    /// 실제 앱용: 기기 저장소를 열고, 실패하면 메모리 저장소로 대신 시작
-    static func persistent() -> ShiftStore {
-        NotificationDelegate.shared.activate()
+    /// 저장소를 열고, 열거나 읽지 못하면 메모리 저장소로 대신 시작.
+    /// 이때는 알람을 건드리지 않아서, 전에 예약된 알람은 그대로 울려요.
+    static func open(syncer: AlarmSyncer, defaults: UserDefaults = .standard,
+                     makeContainer: () throws -> ModelContainer) -> ShiftStore {
         do {
-            let container = try ModelContainer(for: WorkplaceRecord.self, ShiftRecord.self)
-            return ShiftStore(container: container)
+            return try ShiftStore(container: makeContainer(), syncer: syncer, defaults: defaults)
         } catch {
             print("⚠️ Could not open saved data: \(error)")
             let store = ShiftStore()
@@ -81,18 +106,13 @@ final class ShiftStore: ObservableObject {
         }
     }
     
-    /// 프리뷰용 테스트 데이터
-    static var sample: ShiftStore {
-        ShiftStore(shifts: SampleData.shifts, workplaces: [SampleData.cafe, SampleData.restaurant])
-    }
-    
     // MARK: - 이름
     
     /// 처음 보는 근무표에서 "추천"할 때 쓸 기본 이름들
     /// 온보딩에서 입력한 이름도 함께 써요 (직장을 아직 하나도 안 만든 첫 사용 때 특히 필요)
     func suggestionNames(for workplace: Workplace?) -> [String] {
         var names = workplace.map { [$0.nameOnSchedule] } ?? workplaces.map(\.nameOnSchedule)
-        names.append(UserDefaults.standard.string(forKey: AppStorageKey.userName) ?? "")
+        names.append(defaults.string(forKey: AppStorageKey.userName) ?? "")
         var seen = Set<String>()
         return names
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -131,7 +151,7 @@ final class ShiftStore: ObservableObject {
         return workplace
     }
     
-    private func insert(_ workplace: Workplace) {
+    func insert(_ workplace: Workplace) {
         workplaces.append(workplace)
         context?.insert(WorkplaceRecord(from: workplace))
         persist()
@@ -182,7 +202,7 @@ final class ShiftStore: ObservableObject {
             !shifts.contains { $0.workplace.id == new.workplace.id && $0.start == new.start && $0.end == new.end }
         }
         for shift in fresh {
-            context?.insert(ShiftRecord(from: shift, workplace: workplaceRecord(shift.workplace.id)))
+            context?.insert(ShiftRecord(from: shift, workplace: existingOrNewRecord(for: shift.workplace)))
         }
         shifts.append(contentsOf: fresh)
         shifts.sort { $0.start < $1.start }
@@ -231,7 +251,7 @@ final class ShiftStore: ObservableObject {
         if let record = shiftRecord(shift.id) {
             record.start = shift.start
             record.end = shift.end
-            record.workplace = workplaceRecord(shift.workplace.id)
+            record.workplace = existingOrNewRecord(for: shift.workplace)
             record.wakeUpAlarmOff = shift.wakeUpAlarmOff
             record.remindersOff = shift.remindersOff
         }
@@ -282,14 +302,6 @@ final class ShiftStore: ObservableObject {
     
     // MARK: - 개발용 (TODO: 출시 전 Settings의 Developer 구역과 함께 삭제)
     
-    /// 비어 있을 때만 테스트 데이터 넣기
-    func loadSampleData() {
-        guard workplaces.isEmpty, shifts.isEmpty else { return }
-        insert(SampleData.cafe)
-        insert(SampleData.restaurant)
-        addShifts(SampleData.shifts)
-    }
-    
     /// 모든 데이터 지우기
     func eraseAllData() {
         if let context {
@@ -309,28 +321,45 @@ final class ShiftStore: ObservableObject {
         return try? context?.fetch(descriptor).first
     }
     
+    /// 근무에 연결할 직장 기록. 없으면 만들어요 (연결이 빈 채로 저장되면 다음에 직장을 알 수 없어요)
+    private func existingOrNewRecord(for workplace: Workplace) -> WorkplaceRecord? {
+        guard let context else { return nil }
+        if let record = workplaceRecord(workplace.id) { return record }
+        let record = WorkplaceRecord(from: workplace)
+        record.isArchived = !workplaces.contains { $0.id == workplace.id }   // 목록에 없는 직장은 숨긴 채로
+        context.insert(record)
+        return record
+    }
+    
     private func shiftRecord(_ id: UUID) -> ShiftRecord? {
         let descriptor = FetchDescriptor<ShiftRecord>(predicate: #Predicate { $0.id == id })
         return try? context?.fetch(descriptor).first
     }
     
     /// 바뀐 내용을 기기에 저장 (프리뷰에서는 아무것도 안 함)
+    /// 저장에 실패해도 알람은 화면에 보이는 근무대로 맞춰요. 저장은 앱으로 돌아올 때 다시 시도해요.
     private func persist() {
+        saveToDevice()
+        scheduleReminderSync()
+    }
+    
+    private func saveToDevice() {
         guard let context else { return }
         do {
-            try context.save()
+            try save(context)
+            hasUnsavedChanges = false
         } catch {
             print("⚠️ Could not save: \(error)")
+            hasUnsavedChanges = true
         }
-        scheduleReminderSync()
     }
     
     // MARK: - 알람 설정 (UserDefaults)
     
     private static let alarmSettingsKey = "alarmSettings"
     
-    private static func loadAlarmSettings() -> AlarmSettings {
-        guard let data = UserDefaults.standard.data(forKey: alarmSettingsKey),
+    private static func loadAlarmSettings(from defaults: UserDefaults) -> AlarmSettings {
+        guard let data = defaults.data(forKey: alarmSettingsKey),
               let settings = try? JSONDecoder().decode(AlarmSettings.self, from: data)
         else { return AlarmSettings() }
         return settings
@@ -339,7 +368,7 @@ final class ShiftStore: ObservableObject {
     private func saveAlarmSettings() {
         guard container != nil else { return }   // 프리뷰는 저장 안 함
         if let data = try? JSONEncoder().encode(alarmSettings) {
-            UserDefaults.standard.set(data, forKey: Self.alarmSettingsKey)
+            defaults.set(data, forKey: Self.alarmSettingsKey)
         }
         scheduleReminderSync()
     }
@@ -348,21 +377,31 @@ final class ShiftStore: ObservableObject {
     
     /// 리마인더 알림을 지금 근무·설정에 맞게 다시 예약 (화면에서 직접 불러도 됨)
     func refreshReminders() {
+        if hasUnsavedChanges { saveToDevice() }   // 지난번에 저장하지 못한 내용 다시 시도
         scheduleReminderSync()
+    }
+    
+    /// 진행 중인 알람·리마인더 맞추기가 끝날 때까지 기다리기 (테스트용)
+    func waitForSync() async {
+        await syncTask?.value
     }
     
     /// 앞의 작업이 끝난 뒤 차례로 실행 → 여러 번 바뀌어도 마지막 상태로 맞춰짐
     private func scheduleReminderSync() {
-        guard container != nil else { return }   // 프리뷰는 알림 예약 안 함
+        guard let syncer else { return }   // 프리뷰·임시 저장소는 알람을 건드리지 않음
         let previous = syncTask
         syncTask = Task { [weak self] in
             await previous?.value
             guard let self else { return }
             // 알람(앱의 핵심)을 먼저: 권한 창이 연달아 뜰 때 더 중요한 알람 권한을 먼저 묻게
-            let alarms = await WakeAlarmSync.sync(shifts: self.shifts, settings: self.alarmSettings)
-            let reminders = await ReminderScheduler.sync(shifts: self.shifts, settings: self.alarmSettings)
-            self.reminderAccess = reminders
-            self.alarmAccess = alarms
+            let alarms = await syncer.syncAlarms(self.shifts, self.alarmSettings)
+            self.alarmAccess = alarms.access
+            self.failedAlarmShiftIDs = alarms.failedShiftIDs
+            self.hasLeftoverAlarm = alarms.hasLeftoverAlarm
+            
+            let reminders = await syncer.syncReminders(self.shifts, self.alarmSettings)
+            self.reminderAccess = reminders.access
+            self.hasFailedReminders = reminders.failedCount > 0
         }
     }
 }

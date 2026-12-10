@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var selectedTab: AppTab = .home
     @State private var shiftsMode: ShiftsMode = .calendar
     @State private var shiftsFocusDate: Date = .now
+    @State private var hasSeenSaveWarning = false
     
     @StateObject private var store = ShiftStore.persistent()   // 기기에 저장된 데이터
     @StateObject private var tutorial = TutorialController()   // 튜토리얼 진행 상태
@@ -70,6 +71,21 @@ struct ContentView: View {
             Button("OK", role: .cancel) { }
         } message: {
             Text("Shifts you add now won't be saved, and wake-up alarms won't be set. Please close and reopen the app.")
+        }
+        // 마지막 변경을 저장하지 못했으면 알려 주기 (저장되면 다음 실패 때 다시 알릴 수 있게 되돌림)
+        .alert(
+            "Your latest change isn't saved yet",
+            isPresented: Binding(
+                get: { store.hasUnsavedChanges && !hasSeenSaveWarning },
+                set: { if !$0 { hasSeenSaveWarning = true } }
+            )
+        ) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("It may be lost if you close the app. ReadySet will try again when you come back to it. If this keeps happening, check your iPhone's free storage.")
+        }
+        .onChange(of: store.hasUnsavedChanges) { _, isUnsaved in
+            if !isUnsaved { hasSeenSaveWarning = false }
         }
     }
     
