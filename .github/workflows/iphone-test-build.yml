@@ -1,0 +1,60 @@
+# Makes ReadySet-test.ipa, a file you can put on your own iPhone from Windows (see docs/iphone-test.md).
+# It is not signed: the install tool signs it with your Apple account. No secrets are used here.
+name: iPhone test build
+
+on:
+  push:
+    paths:
+      - "ios/ReadySet.swiftpm/**"
+      - ".github/workflows/iphone-test-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    name: Make ReadySet-test.ipa
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for iPhone (unsigned)
+        working-directory: ios/ReadySet.swiftpm
+        run: |
+          SCHEME=$(xcodebuild -list -json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("workspace") or d.get("project"))["schemes"][0])')
+          # Debug keeps the Developer menu in Settings, which helps testing
+          xcodebuild build -scheme "$SCHEME" -configuration Debug -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO \
+            > "$RUNNER_TEMP/build.log" 2>&1 || { grep -E "error:" "$RUNNER_TEMP/build.log"; tail -60 "$RUNNER_TEMP/build.log"; exit 1; }
+      - name: Add the alarm permission text and package
+        run: |
+          APP=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 2 -name "*.app" -type d | head -1)
+          [ -n "$APP" ] || { echo "::error::No .app was built"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/out/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/out/Payload/ReadySet.app"
+          PLIST="$RUNNER_TEMP/out/Payload/ReadySet.app/Info.plist"
+          plutil -replace NSAlarmKitUsageDescription -string "ReadySet sets wake-up alarms before your shifts." "$PLIST"
+          plutil -replace CFBundleDisplayName -string "ReadySet" "$PLIST"
+          plutil -replace CFBundleIdentifier -string "com.readyset.testbuild" "$PLIST"
+          plutil -p "$PLIST"
+          # fail here rather than on the phone
+          EXE=$(plutil -extract CFBundleExecutable raw "$PLIST")
+          MINOS=$(plutil -extract MinimumOSVersion raw "$PLIST")
+          ARCH=$(lipo -archs "$RUNNER_TEMP/out/Payload/ReadySet.app/$EXE")
+          PLATFORM=$(vtool -show-build "$RUNNER_TEMP/out/Payload/ReadySet.app/$EXE" | awk '/platform/{print $2; exit}')
+          ls -la "$RUNNER_TEMP/out/Payload/ReadySet.app"
+          [ "$PLATFORM" = "IOS" ] || { echo "::error::Built for $PLATFORM, not iPhone"; exit 1; }
+          cd "$RUNNER_TEMP/out" && zip -qry ReadySet-test.ipa Payload
+          SIZE=$(du -h ReadySet-test.ipa | cut -f1)
+          echo "::notice title=iPhone test build::$SIZE, $ARCH, platform $PLATFORM, needs iOS $MINOS, alarm text: $(plutil -extract NSAlarmKitUsageDescription raw "$PLIST"), executable: $EXE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ReadySet-test
+          path: ${{ runner.temp }}/out/ReadySet-test.ipa
+          retention-days: 14
+          if-no-files-found: error
