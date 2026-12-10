@@ -41,6 +41,13 @@ jobs:
           plutil -replace NSAlarmKitUsageDescription -string "ReadySet sets wake-up alarms before your shifts." "$PLIST"
           plutil -replace CFBundleDisplayName -string "ReadySet" "$PLIST"
           plutil -replace CFBundleIdentifier -string "com.readyset.testbuild" "$PLIST"
+          # The app is still called "나의 앱" in Playgrounds. Install tools on Windows can garble that file name.
+          OLD=$(plutil -extract CFBundleExecutable raw "$PLIST")
+          if [ "$OLD" != "ReadySet" ]; then
+            mv "$RUNNER_TEMP/out/Payload/ReadySet.app/$OLD" "$RUNNER_TEMP/out/Payload/ReadySet.app/ReadySet"
+            plutil -replace CFBundleExecutable -string "ReadySet" "$PLIST"
+          fi
+          plutil -replace CFBundleName -string "ReadySet" "$PLIST"
           plutil -p "$PLIST"
           # fail here rather than on the phone
           EXE=$(plutil -extract CFBundleExecutable raw "$PLIST")
@@ -49,9 +56,11 @@ jobs:
           PLATFORM=$(vtool -show-build "$RUNNER_TEMP/out/Payload/ReadySet.app/$EXE" | awk '/platform/{print $2; exit}')
           ls -la "$RUNNER_TEMP/out/Payload/ReadySet.app"
           [ "$PLATFORM" = "IOS" ] || { echo "::error::Built for $PLATFORM, not iPhone"; exit 1; }
+          if (cd "$RUNNER_TEMP/out" && find Payload | LC_ALL=C grep -q '[^ -~]'); then echo "::error::A file name inside the app isn't plain English"; find "$RUNNER_TEMP/out/Payload"; exit 1; fi
+          FILES=$(ls "$RUNNER_TEMP/out/Payload/ReadySet.app" | tr '\n' ' ')
           cd "$RUNNER_TEMP/out" && zip -qry ReadySet-test.ipa Payload
           SIZE=$(du -h ReadySet-test.ipa | cut -f1)
-          echo "::notice title=iPhone test build::$SIZE, $ARCH, platform $PLATFORM, needs iOS $MINOS, alarm text: $(plutil -extract NSAlarmKitUsageDescription raw "$PLIST"), executable: $EXE"
+          echo "::notice title=iPhone test build::$SIZE, $ARCH, platform $PLATFORM, needs iOS $MINOS, alarm text: $(plutil -extract NSAlarmKitUsageDescription raw "$PLIST"), executable: $EXE, files: $FILES"
       - uses: actions/upload-artifact@v4
         with:
           name: ReadySet-test
