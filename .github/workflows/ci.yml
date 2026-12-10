@@ -34,7 +34,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Swift logic tests (alarms, saving, dates, parser)
-        run: swift test
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee "$RUNNER_TEMP/test.log"
+          # show the count on the run page, and fail if no test actually ran
+          SUMMARY=$(grep -E "Executed [1-9][0-9]* tests?" "$RUNNER_TEMP/test.log" | tail -1)
+          [ -n "$SUMMARY" ] && echo "::notice title=Swift tests::$SUMMARY"
         working-directory: ios
       - name: Show Xcode version and schemes
         run: |
