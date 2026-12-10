@@ -152,9 +152,22 @@ struct NextShiftCard: View {
             } else if store.alarmAccess == .unavailable {
                 PermissionWarningRow(text: "Wake-up alarms can't ring in this test build.", showsSettingsButton: false)
                     .padding(.top, 14)
+            } else if store.failedAlarmShiftIDs.contains(shift.id) {
+                // 권한은 있는데 예약이 실패: 이 알람은 안 울려요 → 다른 알람을 맞추게 알려 주기
+                PermissionWarningRow(text: "This wake-up alarm couldn't be set. Set a backup in the Clock app. ReadySet will try again next time you open it.",
+                                     showsSettingsButton: false)
+                    .padding(.top, 14)
+            }
+            if store.hasLeftoverAlarm {
+                PermissionWarningRow(text: "An old wake-up alarm couldn't be removed and may still ring.", showsSettingsButton: false)
+                    .padding(.top, 10)
             }
             if settings.remindersEnabled, store.reminderAccess == .denied {
                 PermissionWarningRow(text: "Notifications are turned off for ReadySet, so shift reminders won't appear.")
+                    .padding(.top, 10)
+            } else if store.hasFailedReminders {
+                PermissionWarningRow(text: "Some reminders couldn't be set. ReadySet will try again next time you open it.",
+                                     showsSettingsButton: false)
                     .padding(.top, 10)
             }
         }

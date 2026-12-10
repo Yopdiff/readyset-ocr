@@ -73,3 +73,20 @@ struct AlarmSettings: Hashable, Codable {
     var remindersEnabled = true                   // 리마인더 켜기/끄기
     var reminderMinutesBefore: [Int] = [12 * 60]  // 리마인더: 근무 몇 분 전 (최대 3개)
 }
+
+extension AlarmSettings {
+    private enum CodingKeys: String, CodingKey {
+        case wakeUpMinutesBefore, sound, remindersEnabled, reminderMinutesBefore
+    }
+    
+    /// 읽을 수 없는 항목만 기본값으로. (앱 업데이트로 항목이 늘거나 바뀌어도 사용자가 정한
+    /// 알람 시간까지 통째로 초기화되면 안 돼요)
+    init(from decoder: Decoder) throws {
+        self.init()
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        if let value = try? saved.decode(Int.self, forKey: .wakeUpMinutesBefore) { wakeUpMinutesBefore = value }
+        if let value = try? saved.decode(AlarmSound.self, forKey: .sound) { sound = value }
+        if let value = try? saved.decode(Bool.self, forKey: .remindersEnabled) { remindersEnabled = value }
+        if let value = try? saved.decode([Int].self, forKey: .reminderMinutesBefore) { reminderMinutesBefore = value }
+    }
+}
