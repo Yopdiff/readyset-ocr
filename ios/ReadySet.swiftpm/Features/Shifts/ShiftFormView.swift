@@ -18,7 +18,7 @@ struct ShiftFormView: View {
     @State private var day: Date
     @State private var startTime: Date
     @State private var endTime: Date
-    @State private var shiftLength: TimeInterval     // 시작을 옮길 때 지킬 근무 길이
+    @State private var lengthToKeep: TimeInterval     // 시작을 옮길 때 지킬 근무 길이
     @State private var isWakeUpAlarmOn: Bool        // 이 근무만 기상 알람 켜기/끄기
     @State private var areRemindersOn: Bool         // 이 근무만 리마인더 켜기/끄기
     
@@ -39,7 +39,7 @@ struct ShiftFormView: View {
             _day = State(initialValue: start)
             _startTime = State(initialValue: start)
             _endTime = State(initialValue: start.addingTimeInterval(ShiftDefaults.length))
-            _shiftLength = State(initialValue: ShiftDefaults.length)
+            _lengthToKeep = State(initialValue: ShiftDefaults.length)
             _isWakeUpAlarmOn = State(initialValue: true)
             _areRemindersOn = State(initialValue: true)
         case .edit(let shift):
@@ -47,7 +47,7 @@ struct ShiftFormView: View {
             _day = State(initialValue: shift.start)
             _startTime = State(initialValue: shift.start)
             _endTime = State(initialValue: shift.end)
-            _shiftLength = State(initialValue: shift.end.timeIntervalSince(shift.start))
+            _lengthToKeep = State(initialValue: shift.end.timeIntervalSince(shift.start))
             _isWakeUpAlarmOn = State(initialValue: !shift.wakeUpAlarmOff)
             _areRemindersOn = State(initialValue: !shift.remindersOff)
         }
@@ -237,10 +237,10 @@ struct ShiftFormView: View {
         // 시작을 바꾸면 종료도 같은 길이만큼 따라 움직여요. 종료를 직접 바꾸면 그 길이를 기억해요
         // (3시간은 처음 기본값일 뿐: 1시간으로 줄이면 그 뒤로도 1시간을 지켜요)
         .onChange(of: startTime) { _, newStart in
-            endTime = newStart.addingTimeInterval(shiftLength)
+            endTime = newStart.addingTimeInterval(lengthToKeep)
         }
         .onChange(of: endTime) { _, _ in
-            shiftLength = endDate.timeIntervalSince(startDate)
+            lengthToKeep = endDate.timeIntervalSince(startDate)
         }
         .navigationTitle(isEditing ? "Edit Shift" : "Add Shift")
         .navigationBarTitleDisplayMode(.inline)
