@@ -422,6 +422,7 @@ struct EarningsSection: View {
     let now: Date
     @ObservedObject private var premium = PremiumAccess.shared
     @State private var period: EarningsPeriod = .week
+    @State private var offset = 0                  // 0 = 이번 기간, -1 = 지난 기간, 1 = 다음 기간
     @State private var metric: ChartMetric = .earnings
     @State private var selectedBar: String?        // 그래프에서 누른 막대 (번호)
     @AppStorage("dashboard.earningsHidden") private var isHidden = false   // 블러 상태 기억
@@ -457,11 +458,16 @@ struct EarningsSection: View {
             }
 
             if premium.isUnlocked(.earnings) {
-                card(Earnings.summary(shifts: shifts, period: period, now: now))
+                card(Earnings.summary(shifts: shifts, period: period,
+                                      containing: period.date(now, movedBy: offset), now: now))
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .cardStyle()
-                    .onChange(of: period) { _, _ in selectedBar = nil }
+                    .onChange(of: period) { _, _ in
+                        offset = 0            // Week·Month·Year를 바꾸면 이번 기간으로
+                        selectedBar = nil
+                    }
+                    .onChange(of: offset) { _, _ in selectedBar = nil }
                     .onChange(of: shownMetric) { _, _ in selectedBar = nil }
             } else {
                 PremiumLockedCard(title: "Earnings & Hours")
@@ -480,13 +486,23 @@ struct EarningsSection: View {
     private func cardContent(_ summary: EarningsSummary) -> some View {
         DashboardSegmented(options: EarningsPeriod.allCases, selection: $period) { $0.title }
 
-        Text(periodText(summary.interval))
-            .font(AppFont.montserrat(14, .semibold, relativeTo: .subheadline))
-            .frame(maxWidth: .infinity)
-            .padding(.top, 14)
+        periodRow(summary.interval)
+            .padding(.top, 10)
+
+        if offset != 0 {
+            // 이번 기간이 아닐 때만: 바로 돌아오기
+            Button(period.currentTitle) { offset = 0 }
+                .font(AppFont.montserrat(12, .semibold, relativeTo: .caption))
+                .buttonStyle(.plain)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Capsule().stroke(AppColor.primary.opacity(0.3)))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 2)
+        }
 
         if summary.shiftCount == 0 {
-            Text("No shifts this \(period.title.lowercased()).")
+            Text(offset == 0 ? "No shifts this \(period.title.lowercased())." : "No shifts in this period.")
                 .font(AppFont.montserrat(14, relativeTo: .body))
                 .foregroundStyle(AppColor.primary.opacity(0.7))
                 .frame(maxWidth: .infinity)
@@ -498,6 +514,33 @@ struct EarningsSection: View {
             Divider().padding(.vertical, 14)
             workplaces(summary)
         }
+    }
+
+    /// ‹  기간  ›  (지난 기간 / 다음 기간)
+    private func periodRow(_ interval: DateInterval) -> some View {
+        HStack {
+            periodArrow("chevron.left", label: "Previous \(period.title.lowercased())", step: -1)
+            Spacer(minLength: 8)
+            Text(periodText(interval))
+                .font(AppFont.montserrat(14, .semibold, relativeTo: .subheadline))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            periodArrow("chevron.right", label: "Next \(period.title.lowercased())", step: 1)
+        }
+    }
+
+    private func periodArrow(_ symbol: String, label: String, step: Int) -> some View {
+        Button {
+            offset += step
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     /// Week "Dec 6 – Dec 12, 2026" / Month "December 2026" / Year "2026"
@@ -588,7 +631,7 @@ struct EarningsSection: View {
             AxisMarks(values: axisLabelIndices(bars).map(String.init)) { value in
                 AxisValueLabel {
                     if let text = value.as(String.self), let index = Int(text), bars.indices.contains(index) {
-                        Text(bars[index].label)
+                        Text(axisLabel(bars[index]))
                             .font(AppFont.montserrat(10, relativeTo: .caption2))
                     }
                 }
@@ -645,17 +688,30 @@ struct EarningsSection: View {
         let tops = segmentTops(bar.segments, metric: shown)
         let isDimmed = selectedBar != nil && selectedBar != String(index)
         ForEach(Array(bar.segments.enumerated().reversed()), id: \.offset) { position, segment in
+            let color = segmentColor(segment, isDimmed: isDimmed)
+            let isTop = position == bar.segments.count - 1
             BarMark(
                 x: .value("Period", String(index)),
                 yStart: .value("Start", 0.0),
                 yEnd: .value(shown.title, tops[position]),
                 width: .ratio(0.6)
             )
-            .foregroundStyle(segmentColor(segment))
-            .cornerRadius(position == bar.segments.count - 1 ? 4 : 0)
-            .opacity(isDimmed ? 0.4 : 1)
+            .foregroundStyle(color)
+            .cornerRadius(isTop ? 4 : 0)
             .accessibilityLabel(bar.label)
             .accessibilityValue("\(segment.workplace.name), \(segment.isCompleted ? "earned" : "scheduled"), \(valueText(segment, metric: shown))")
+
+            if isTop {
+                // 아래 절반을 같은 색 네모로 덮어서 바닥 모서리는 각지게 (위쪽만 둥글게)
+                BarMark(
+                    x: .value("Period", String(index)),
+                    yStart: .value("Start", 0.0),
+                    yEnd: .value(shown.title, tops[position] / 2),
+                    width: .ratio(0.6)
+                )
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+            }
         }
     }
 
@@ -673,9 +729,11 @@ struct EarningsSection: View {
     }
 
     /// 완료는 직장 색 그대로, 예정은 같은 색을 흰색과 섞어 약 35% 진하기 (불투명이라 겹쳐도 색이 섞이지 않아요)
-    private func segmentColor(_ segment: EarningsSegment) -> Color {
+    /// 다른 막대를 눌렀을 때는 흰색을 더 섞어 연하게 (반투명이 아니라서 겹친 곳이 진해지지 않아요)
+    private func segmentColor(_ segment: EarningsSegment, isDimmed: Bool = false) -> Color {
         let color = segment.workplace.color.color
-        return segment.isCompleted ? color : color.mix(with: .white, by: 0.65)
+        let base = segment.isCompleted ? color : color.mix(with: .white, by: 0.65)
+        return isDimmed ? base.mix(with: .white, by: 0.6) : base
     }
 
     /// 범례에 넣을 직장 (그래프에 나온 직장만, 이름순)
@@ -684,6 +742,11 @@ struct EarningsSection: View {
         return bars.flatMap(\.segments).map(\.workplace)
             .filter { seen.insert($0.id).inserted }
             .sorted { $0.name < $1.name }
+    }
+
+    /// X축 글자: Year는 한 글자 (J F M …), 나머지는 막대 이름 그대로 (상세에는 전체 이름)
+    private func axisLabel(_ bar: EarningsBar) -> String {
+        period == .year ? bar.interval.start.formatted(.dateTime.month(.narrow)) : bar.label
     }
 
     /// X축 글자: Month는 7일 간격(1, 8, 15, 22, 29)만, 나머지는 모두
