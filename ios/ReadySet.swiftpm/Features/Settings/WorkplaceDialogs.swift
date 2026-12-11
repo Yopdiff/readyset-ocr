@@ -56,7 +56,9 @@ struct DialogHeader: View {
 struct WorkplaceDialog: View {
     let title: String
     let saveTitle: String
-    let onSave: (_ name: String, _ nameOnSchedule: String, _ closingMinutes: Int?) -> Void
+    /// 저장: 이름, 근무표 이름, 마감 시간, 시급(센트, 입력 안 하면 nil)
+    private let onSave: (_ name: String, _ nameOnSchedule: String, _ closingMinutes: Int?, _ wageCents: Int?) -> Void
+    private let showsWageField: Bool   // 직장 추가 창(Settings)에서만 시급 칸을 보여 줘요
     let onClose: () -> Void
     
     private let initialName: String
@@ -66,6 +68,7 @@ struct WorkplaceDialog: View {
     @State private var nameOnSchedule: String
     @State private var hasClosingTime: Bool
     @State private var closingTime: Date
+    @State private var wageText = ""
     @FocusState private var focusedField: Field?
     
     private enum Field { case name, nameOnSchedule }
@@ -79,9 +82,39 @@ struct WorkplaceDialog: View {
         onSave: @escaping (_ name: String, _ nameOnSchedule: String, _ closingMinutes: Int?) -> Void,
         onClose: @escaping () -> Void
     ) {
+        self.init(title: title, saveTitle: saveTitle,
+                  initialName: initialName, initialNameOnSchedule: initialNameOnSchedule,
+                  initialClosingMinutes: initialClosingMinutes, showsWageField: false,
+                  onSave: { name, nameOnSchedule, closing, _ in onSave(name, nameOnSchedule, closing) },
+                  onClose: onClose)
+    }
+
+    /// 시급 칸이 있는 직장 추가 창 (Settings > Manage workplaces)
+    init(
+        addingWithWage title: String,
+        saveTitle: String,
+        onSave: @escaping (_ name: String, _ nameOnSchedule: String, _ closingMinutes: Int?, _ wageCents: Int?) -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        self.init(title: title, saveTitle: saveTitle,
+                  initialName: "", initialNameOnSchedule: "", initialClosingMinutes: nil,
+                  showsWageField: true, onSave: onSave, onClose: onClose)
+    }
+
+    private init(
+        title: String,
+        saveTitle: String,
+        initialName: String,
+        initialNameOnSchedule: String,
+        initialClosingMinutes: Int?,
+        showsWageField: Bool,
+        onSave: @escaping (_ name: String, _ nameOnSchedule: String, _ closingMinutes: Int?, _ wageCents: Int?) -> Void,
+        onClose: @escaping () -> Void
+    ) {
         self.title = title
         self.saveTitle = saveTitle
         self.onSave = onSave
+        self.showsWageField = showsWageField
         self.onClose = onClose
         self.initialName = initialName
         self.initialNameOnSchedule = initialNameOnSchedule
@@ -97,10 +130,13 @@ struct WorkplaceDialog: View {
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedNameOnSchedule: String { nameOnSchedule.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var closingMinutes: Int? { hasClosingTime ? ClosingTime.minutes(from: closingTime) : nil }
+    /// 시급: 비어 있으면 nil (입력 안 함)
+    private var wageCents: Int? { WorkplacePayView.cents(from: wageText) }
+    private var isWageValid: Bool { wageText.trimmingCharacters(in: .whitespaces).isEmpty || wageCents != nil }
     
-    /// 두 칸 모두 채워져 있고, 처음 값에서 바뀐 게 있어야 저장 가능
+    /// 두 칸 모두 채워져 있고, 처음 값에서 바뀐 게 있어야 저장 가능 (시급을 넣었다면 올바른 금액이어야 함)
     private var canSave: Bool {
-        !trimmedName.isEmpty && !trimmedNameOnSchedule.isEmpty
+        !trimmedName.isEmpty && !trimmedNameOnSchedule.isEmpty && isWageValid
         && (trimmedName != initialName
             || trimmedNameOnSchedule != initialNameOnSchedule
             || closingMinutes != initialClosingMinutes)
@@ -145,8 +181,31 @@ struct WorkplaceDialog: View {
                 .foregroundStyle(AppColor.primary.opacity(0.6))
                 .padding(.top, 6)
             
+            if showsWageField {
+                FieldLabel("HOURLY WAGE (OPTIONAL)")
+                    .padding(.top, 20)
+                HStack(spacing: 6) {
+                    Text("$")
+                    TextField("0.00", text: $wageText)
+                        .keyboardType(.decimalPad)
+                    Text("/hr")
+                        .foregroundStyle(AppColor.primary.opacity(0.6))
+                }
+                .font(AppFont.montserrat(15, relativeTo: .body))
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .cardStyle()
+                .padding(.top, 8)
+                Text(isWageValid
+                     ? "Used to estimate your earnings. You can change it later in Pay & breaks."
+                     : "Enter an amount between $0.01 and $999.99.")
+                    .font(AppFont.montserrat(11, relativeTo: .caption))
+                    .foregroundStyle(AppColor.primary.opacity(0.6))
+                    .padding(.top, 6)
+            }
+            
             PrimaryButton(title: saveTitle, minHeight: 48) {
-                onSave(trimmedName, trimmedNameOnSchedule, closingMinutes)
+                onSave(trimmedName, trimmedNameOnSchedule, closingMinutes, showsWageField ? wageCents : nil)
             }
             .disabled(!canSave)
             .padding(.top, 24)

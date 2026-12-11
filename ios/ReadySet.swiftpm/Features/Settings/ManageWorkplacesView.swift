@@ -76,12 +76,16 @@ struct ManageWorkplacesView: View {
         switch dialog {
         case .add:
             WorkplaceDialog(
-                title: "Add New Workplace",
+                addingWithWage: "Add New Workplace",
                 saveTitle: "Save Workplace",
-                onSave: { name, nameOnSchedule, closingMinutes in
+                onSave: { name, nameOnSchedule, closingMinutes, wageCents in
                     var workplace = store.addWorkplace(name: name, nameOnSchedule: nameOnSchedule)
-                    if closingMinutes != nil {
+                    if closingMinutes != nil || wageCents != nil {
                         workplace.closingMinutes = closingMinutes
+                        // 새 직장의 첫 시급은 오늘부터 (날짜는 Pay & breaks에서 바꿀 수 있어요)
+                        if let wageCents {
+                            workplace.wages = [WageRate(cents: wageCents, startsOn: Calendar.current.startOfDay(for: .now))]
+                        }
                         store.updateWorkplace(workplace)
                     }
                     close()
@@ -182,6 +186,31 @@ struct WorkplaceRow: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Delete \(workplace.name)")
             }
+            // 시급·휴게 화면으로 이동
+            Divider()
+            NavigationLink {
+                WorkplacePayView(workplaceID: workplace.id)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "dollarsign.circle")
+                        .font(.system(size: 14, weight: .medium))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Pay & breaks")
+                            .font(AppFont.montserrat(13, .semibold, relativeTo: .subheadline))
+                        Text(workplace.paySummaryText)
+                            .font(AppFont.montserrat(11, relativeTo: .caption))
+                            .foregroundStyle(AppColor.primary.opacity(0.7))
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            
             // 근무표에서 "나"라고 고른 이름들 (자동 매칭에 쓰임). 잘못 고른 이름을 여기서 지울 수 있어요
             if !workplace.aliases.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
