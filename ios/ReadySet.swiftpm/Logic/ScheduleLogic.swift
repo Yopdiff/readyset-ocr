@@ -90,6 +90,11 @@ extension Workplace {
             .filter { calendar.startOfDay(for: $0.startsOn) <= day }
             .max { $0.startsOn < $1.startsOn }
     }
+
+    /// 새 직장의 첫 시급 (직장 추가 창에서). 시작일 0시부터 적용, 날짜는 Pay & breaks에서 바꿀 수 있어요
+    mutating func setFirstWage(cents: Int, startsOn date: Date, calendar: Calendar = .current) {
+        wages = [WageRate(cents: cents, startsOn: calendar.startOfDay(for: date))]
+    }
 }
 
 /// Dashboard Earnings & Hours의 기간 선택
@@ -105,16 +110,26 @@ enum EarningsPeriod: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 지금이 들어 있는 이번 주 / 이번 달 / 올해
-    func interval(containing date: Date, calendar: Calendar = .current) -> DateInterval {
-        let component: Calendar.Component
+    private var component: Calendar.Component {
         switch self {
-        case .week: component = .weekOfYear
-        case .month: component = .month
-        case .year: component = .year
+        case .week: .weekOfYear
+        case .month: .month
+        case .year: .year
         }
-        return calendar.dateInterval(of: component, for: date) ?? DateInterval(start: date, duration: 0)
     }
+
+    /// 날짜가 들어 있는 주 / 달 / 해
+    func interval(containing date: Date, calendar: Calendar = .current) -> DateInterval {
+        calendar.dateInterval(of: component, for: date) ?? DateInterval(start: date, duration: 0)
+    }
+
+    /// 몇 기간 앞·뒤의 날짜: -1 = 지난주(지난달, 작년), 1 = 다음 기간
+    func date(_ date: Date, movedBy offset: Int, calendar: Calendar = .current) -> Date {
+        calendar.date(byAdding: component, value: offset, to: date) ?? date
+    }
+
+    /// "This week" / "This month" / "This year"
+    var currentTitle: String { "This \(title.lowercased())" }
 }
 
 /// 막대 안의 한 조각: 한 직장 × (끝난 근무 / 예정된 근무)
@@ -176,10 +191,10 @@ enum Earnings {
         return (wage.cents * paidMinutes(for: shift) + 30) / 60
     }
 
-    /// 기간 요약: 이번 주 / 이번 달 / 올해
-    static func summary(shifts: [Shift], period: EarningsPeriod,
+    /// 기간 요약: date가 들어 있는 주 / 달 / 해 (없으면 지금). 끝난 근무·예정 근무는 항상 now 기준
+    static func summary(shifts: [Shift], period: EarningsPeriod, containing date: Date? = nil,
                         now: Date = .now, calendar: Calendar = .current) -> EarningsSummary {
-        let interval = period.interval(containing: now, calendar: calendar)
+        let interval = period.interval(containing: date ?? now, calendar: calendar)
         let inPeriod = ShiftSchedule.shifts(in: shifts, during: interval)
 
         var earned = 0, scheduled = 0, minutes = 0
