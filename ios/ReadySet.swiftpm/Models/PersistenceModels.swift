@@ -17,6 +17,8 @@ final class WorkplaceRecord {
     var breakMinutes: Int = 0
     var breakIsPaid: Bool = false
     var breakMinShiftMinutes: Int = 0
+    // Phase 4 준비: 직장 위치 (PlaceLocation JSON). 기본값 nil이라 기존 데이터 그대로
+    var locationData: Data? = nil
     
     init(from workplace: Workplace) {
         self.id = workplace.id
@@ -31,6 +33,7 @@ final class WorkplaceRecord {
         self.breakMinutes = workplace.breakRule.minutes
         self.breakIsPaid = workplace.breakRule.isPaid
         self.breakMinShiftMinutes = workplace.breakRule.minShiftMinutes
+        self.locationData = encodeLocation(workplace.location)
     }
     
     func update(from workplace: Workplace) {
@@ -43,6 +46,7 @@ final class WorkplaceRecord {
         breakMinutes = workplace.breakRule.minutes
         breakIsPaid = workplace.breakRule.isPaid
         breakMinShiftMinutes = workplace.breakRule.minShiftMinutes
+        locationData = encodeLocation(workplace.location)
     }
 }
 
@@ -55,6 +59,16 @@ private func encodeWages(_ wages: [WageRate]) -> Data? {
 private func decodeWages(_ data: Data?) -> [WageRate] {
     guard let data else { return [] }
     return (try? JSONDecoder().decode([WageRate].self, from: data)) ?? []
+}
+
+/// 위치 → JSON (없으면 nil)
+private func encodeLocation(_ location: PlaceLocation?) -> Data? {
+    location.flatMap { try? JSONEncoder().encode($0) }
+}
+
+/// JSON → 위치 (없거나 읽을 수 없으면 nil)
+private func decodeLocation(_ data: Data?) -> PlaceLocation? {
+    data.flatMap { try? JSONDecoder().decode(PlaceLocation.self, from: $0) }
 }
 
 /// 기기에 저장되는 근무
@@ -92,7 +106,8 @@ extension Workplace {
                 minutes: record.breakMinutes,
                 isPaid: record.breakIsPaid,
                 minShiftMinutes: record.breakMinShiftMinutes
-            )
+            ),
+            location: decodeLocation(record.locationData)
         )
     }
 }

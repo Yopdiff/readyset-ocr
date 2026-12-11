@@ -15,6 +15,7 @@ struct Workplace: Identifiable, Hashable {
     var closingMinutes: Int?      // 마감 시간 (자정부터 몇 분): 22시 = 1320. 모르면 nil
     var wages: [WageRate]         // 시급 기록 (적용 시작일 순서와 상관없이 저장). 비어 있으면 시급 없음
     var breakRule: BreakRule      // 휴게 규칙
+    var location: PlaceLocation?  // 직장 위치 (교통용). 모르면 nil
     
     init(
         id: UUID = UUID(),
@@ -24,7 +25,8 @@ struct Workplace: Identifiable, Hashable {
         color: WorkplaceColor = .blue,
         closingMinutes: Int? = nil,
         wages: [WageRate] = [],
-        breakRule: BreakRule = BreakRule()
+        breakRule: BreakRule = BreakRule(),
+        location: PlaceLocation? = nil
     ) {
         self.id = id
         self.name = name
@@ -34,7 +36,16 @@ struct Workplace: Identifiable, Hashable {
         self.closingMinutes = closingMinutes
         self.wages = wages
         self.breakRule = breakRule
+        self.location = location
     }
+}
+
+/// 장소 (집·직장): 교통 경로의 출발지·도착지. 기기 안에만 저장해요
+struct PlaceLocation: Codable, Hashable {
+    var name: String              // "Calgary Public Library"
+    var address: String           // "800 3 St SE, Calgary AB"
+    var latitude: Double
+    var longitude: Double
 }
 
 /// 시급 한 번: startsOn 날짜부터 시작한 근무에 적용돼요.
