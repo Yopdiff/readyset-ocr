@@ -13,6 +13,9 @@ struct Workplace: Identifiable, Hashable {
     var aliases: [String]         // Review에서 사용자가 고른 이름표들 (자동 매칭용, 화면에는 안 보임)
     var color: WorkplaceColor     // 구분 색상
     var closingMinutes: Int?      // 마감 시간 (자정부터 몇 분): 22시 = 1320. 모르면 nil
+    var wages: [WageRate]         // 시급 기록 (적용 시작일 순서와 상관없이 저장). 비어 있으면 시급 없음
+    var breakRule: BreakRule      // 휴게 규칙
+    var location: PlaceLocation?  // 직장 위치 (교통용). 모르면 nil
     
     init(
         id: UUID = UUID(),
@@ -20,7 +23,10 @@ struct Workplace: Identifiable, Hashable {
         nameOnSchedule: String = "",
         aliases: [String] = [],
         color: WorkplaceColor = .blue,
-        closingMinutes: Int? = nil
+        closingMinutes: Int? = nil,
+        wages: [WageRate] = [],
+        breakRule: BreakRule = BreakRule(),
+        location: PlaceLocation? = nil
     ) {
         self.id = id
         self.name = name
@@ -28,7 +34,33 @@ struct Workplace: Identifiable, Hashable {
         self.aliases = aliases
         self.color = color
         self.closingMinutes = closingMinutes
+        self.wages = wages
+        self.breakRule = breakRule
+        self.location = location
     }
+}
+
+/// 장소 (집·직장): 교통 경로의 출발지·도착지. 기기 안에만 저장해요
+struct PlaceLocation: Codable, Hashable {
+    var name: String              // "Calgary Public Library"
+    var address: String           // "800 3 St SE, Calgary AB"
+    var latitude: Double
+    var longitude: Double
+}
+
+/// 시급 한 번: startsOn 날짜부터 시작한 근무에 적용돼요.
+/// 금액은 센트 정수로 저장해요 ($17.50 = 1750). 소수점 오차를 막기 위해서예요.
+struct WageRate: Codable, Hashable, Identifiable {
+    var id = UUID()
+    var cents: Int
+    var startsOn: Date            // 적용 시작일 (그날 0시, 기기 시간대)
+}
+
+/// 직장의 휴게 규칙. 기본값은 "휴게 없음"
+struct BreakRule: Codable, Hashable {
+    var minutes = 0               // 휴게 시간(분). 0이면 휴게 없음
+    var isPaid = false            // 유급이면 그대로, 무급이면 근무 시간·수입에서 빼요
+    var minShiftMinutes = 0       // 이 길이(분) 이상인 근무에만 적용. 0이면 모든 근무
 }
 
 /// 근무 1회

@@ -56,7 +56,13 @@ enum ReminderScheduler {
         for plan in plans where plan.fireDate > sendTime {
             let content = UNMutableNotificationContent()
             content.title = "Upcoming shift"
-            content.body = message(for: plan.shift, minutes: plan.minutes)
+            // 출퇴근 날씨 줄 (저장된 예보만 사용. 날씨가 꺼져 있으면 없음)
+            let weatherLine = await MainActor.run {
+                WeatherStore.shared.reminderText(for: plan.shift, now: sendTime)
+            }
+            content.body = [message(for: plan.shift, minutes: plan.minutes), weatherLine]
+                .compactMap { $0 }
+                .joined(separator: "\n")
             content.sound = .default
             
             // "지금부터 몇 초 뒤"로 예약: 시간대를 바꿔도 근무 시작 기준으로 정확히 울려요

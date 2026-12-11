@@ -65,13 +65,18 @@ struct NextShiftCard: View {
     let shift: Shift
     let now: Date
     let onOpenCalendar: () -> Void
+    let onSetReminder: () -> Void     // "Set a shift reminder ›" 눌렀을 때 (리마인더 설정 화면)
     
     @EnvironmentObject private var store: ShiftStore
+    @ObservedObject private var premium = PremiumAccess.shared   // 날씨·교통 줄은 Premium
     
     var body: some View {
         let settings = store.alarmSettings
         // 실제로 예약되는 알람과 같은 규칙 (지난 알람, 근무 중인 시간의 알람은 없음)
         let wakeUp = WakeAlarmPlanner.wakeUpTime(for: shift, among: store.shifts, settings: settings, now: now)
+        // 시간이 지났는지는 저장하지 않고 지금 시각으로 계산해요 (1분마다 다시 그려짐)
+        let plannedWakeUp = AlarmCalculator.wakeUpTime(for: shift, settings: settings)
+        let reminderTimes = AlarmCalculator.reminderTimes(for: shift, settings: settings)   // 리마인더가 꺼져 있으면 빈 목록
         let reminder = AlarmCalculator.nextReminder(for: shift, settings: settings, after: now)
         
         VStack(alignment: .leading, spacing: 0) {
@@ -117,6 +122,19 @@ struct NextShiftCard: View {
                     ),
                     toggleLabel: "Wake-up alarm for this shift"
                 )
+            } else if plannedWakeUp <= now {
+                // 알람 시각이 지났어요: 줄은 남기고 스위치만 잠가요 (저장된 켜짐/꺼짐은 그대로)
+                AlarmInfoRow(
+                    systemImage: "alarm",
+                    title: plannedWakeUp.relativeDayTimeText(now: now),
+                    detail: "Wake-up alarm · Time passed",
+                    isOn: Binding(
+                        get: { !shift.wakeUpAlarmOff },
+                        set: { store.setWakeUpAlarm(isOn: $0, for: shift.id) }
+                    ),
+                    toggleLabel: "Wake-up alarm for this shift",
+                    isToggleDisabled: true
+                )
             } else {
                 AlarmInfoRow(
                     systemImage: "alarm",
@@ -124,8 +142,17 @@ struct NextShiftCard: View {
                 )
             }
             
-            // 리마인더 (전체 설정이 켜져 있을 때만 줄이 보임)
-            if let reminder {
+            // 리마인더: 시간이 지나도 줄은 남겨요
+            if reminderTimes.isEmpty {
+                // Settings에서 리마인더를 꺼 둠 → 설정 화면으로 안내
+                Button(action: onSetReminder) {
+                    AlarmInfoRow(systemImage: "bell", detail: "Set a shift reminder ›")
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens shift reminder settings")
+                .padding(.top, 14)
+            } else if let reminder {
                 AlarmInfoRow(
                     systemImage: "bell",
                     detail: shift.remindersOff
@@ -138,6 +165,33 @@ struct NextShiftCard: View {
                     toggleLabel: "Shift reminders for this shift"
                 )
                 .padding(.top, 14)
+            } else {
+                // 이 근무의 리마인더 시각이 모두 지났어요: 스위치만 잠가요
+                AlarmInfoRow(
+                    systemImage: "bell",
+                    detail: "Shift reminder · Time passed",
+                    isOn: Binding(
+                        get: { !shift.remindersOff },
+                        set: { store.setReminders(isOn: $0, for: shift.id) }
+                    ),
+                    toggleLabel: "Shift reminders for this shift",
+                    isToggleDisabled: true
+                )
+                .padding(.top, 14)
+            }
+
+            if premium.isUnlocked(.commuteWeather) || premium.isUnlocked(.transit) {
+                // 출퇴근 날씨 (꺼져 있으면 숨김). 저장된 예보만 써요
+                CommuteWeatherRow(shift: shift, now: now)
+                // 교통: Phase 4 전까지는 "Coming soon" (가짜 교통 정보는 보여 주지 않아요)
+                if premium.isUnlocked(.transit) {
+                    HomeTransitRow(state: .comingSoon)
+                        .padding(.top, 14)
+                }
+            } else {
+                // 무료 사용자: 자물쇠 + 영역 이름만 한 줄
+                LockedHomeRow(title: "Commute weather & transit")
+                    .padding(.top, 14)
             }
 
             // 권한이 없으면 알람·리마인더가 조용히 안 울려요 → 꼭 알려 주기
@@ -213,6 +267,7 @@ struct AlarmInfoRow: View {
     let detail: String
     var isOn: Binding<Bool>? = nil
     var toggleLabel: String = ""
+    var isToggleDisabled = false      // 시간이 지났거나 근무가 없을 때: 스위치는 보이되 못 누름
     
     private var isOff: Bool {
         isOn.map { !$0.wrappedValue } ?? false
@@ -241,9 +296,43 @@ struct AlarmInfoRow: View {
                     .labelsHidden()
                     .tint(AppColor.primary)
                     .scaleEffect(0.8)
+                    .disabled(isToggleDisabled)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: isOff)
+    }
+}
+
+// MARK: - 예정된 근무가 없을 때의 알람·리마인더 줄
+/// 저장된 설정은 그대로 두고, 스위치만 잠가서 보여 줘요. 새 근무를 추가하면 NEXT SHIFT 카드로 바뀌어요.
+struct NoUpcomingShiftAlarmsCard: View {
+    @EnvironmentObject private var store: ShiftStore
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            AlarmInfoRow(
+                systemImage: "alarm",
+                detail: "Wake-up alarm · No upcoming shift",
+                isOn: .constant(true),
+                toggleLabel: "Wake-up alarm",
+                isToggleDisabled: true
+            )
+            AlarmInfoRow(
+                systemImage: "bell",
+                detail: "Shift reminder · No upcoming shift",
+                isOn: .constant(store.alarmSettings.remindersEnabled),
+                toggleLabel: "Shift reminders",
+                isToggleDisabled: true
+            )
+            .padding(.top, 14)
+            
+            // 날씨가 켜져 있으면: "Commute weather will appear closer to your next shift."
+            CommuteWeatherRow(shift: nil, now: .now)
+        }
+        .foregroundStyle(AppColor.primary)
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
     }
 }
 
