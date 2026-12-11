@@ -55,6 +55,18 @@ struct ReminderTestView: View {
                 Text("After tapping the test button, go to the Home Screen right away. Banners don't show while the app is open yet.")
             }
             
+            Section("Commute advice samples (fake forecasts)") {
+                ForEach(CommuteWeather.adviceSamples) { sample in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(sample.id)
+                            .font(.subheadline.weight(.semibold))
+                        Text(sample.line)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            
             Section("Scheduled reminders (\(pending.count))") {
                 if pending.isEmpty {
                     Text("None")
