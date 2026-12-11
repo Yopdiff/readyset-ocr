@@ -89,15 +89,16 @@ struct WorkplaceDialog: View {
                   onClose: onClose)
     }
 
-    /// 시급 칸이 있는 직장 추가 창 (Settings > Manage workplaces)
+    /// 시급 칸이 있는 직장 추가 창 (Settings > Manage workplaces, 근무 추가, 스케줄 리뷰)
     init(
         addingWithWage title: String,
         saveTitle: String,
+        initialNameOnSchedule: String = "",
         onSave: @escaping (_ name: String, _ nameOnSchedule: String, _ closingMinutes: Int?, _ wageCents: Int?) -> Void,
         onClose: @escaping () -> Void
     ) {
         self.init(title: title, saveTitle: saveTitle,
-                  initialName: "", initialNameOnSchedule: "", initialClosingMinutes: nil,
+                  initialName: "", initialNameOnSchedule: initialNameOnSchedule, initialClosingMinutes: nil,
                   showsWageField: true, onSave: onSave, onClose: onClose)
     }
 

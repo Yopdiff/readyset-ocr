@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Settings 탭에서 이동할 수 있는 화면들
 enum SettingsRoute: Hashable {
-    case wakeUpAlarm, alarmSound, shiftReminders, workplaces, weather, about
+    case wakeUpAlarm, alarmSound, shiftReminders, workplaces, weather, homeLocation, about
     case privacyPolicy, termsOfService, contactSupport
 }
 
@@ -11,6 +11,7 @@ struct SettingsView: View {
     @EnvironmentObject private var tutorial: TutorialController
     @ObservedObject private var weather = WeatherStore.shared
     @ObservedObject private var premium = PremiumAccess.shared
+    @ObservedObject private var home = HomeLocationStore.shared
     @State private var isConfirmingErase = false
     
     var body: some View {
@@ -61,6 +62,16 @@ struct SettingsView: View {
                             subtitle: weather.isEnabled ? (weather.city?.displayName ?? "On · Choose a city") : "Off",
                             route: .weather,
                             isLocked: !premium.isUnlocked(.commuteWeather)   // 무료: 🔒 Locked
+                        )
+                    }
+                    
+                    // 교통 준비: 집 위치 (직장 위치는 Manage workplaces에서)
+                    SettingsSection(title: "Commute") {
+                        SettingsRow(
+                            title: "Home location",
+                            subtitle: home.location?.summaryText ?? "Not set",
+                            route: .homeLocation,
+                            isLocked: !premium.isUnlocked(.transit)
                         )
                     }
                     
@@ -179,6 +190,8 @@ struct SettingsView: View {
                     ManageWorkplacesView()
                 case .weather:
                     WeatherSettingsView()
+                case .homeLocation:
+                    HomeLocationView()
                 case .privacyPolicy:
                     SettingsDetailPlaceholder(title: "Privacy Policy")          // TODO: 출시 준비
                 case .termsOfService:
@@ -189,7 +202,10 @@ struct SettingsView: View {
             }
             .alert("Erase all data?", isPresented: $isConfirmingErase) {
                 Button("Cancel", role: .cancel) { }
-                Button("Erase", role: .destructive) { store.eraseAllData() }
+                Button("Erase", role: .destructive) {
+                    store.eraseAllData()
+                    home.location = nil      // 집 위치도 같이 지워요
+                }
             } message: {
                 Text("This deletes every workplace, shift and setting on this device. This can't be undone.")
             }

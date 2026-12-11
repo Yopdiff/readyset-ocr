@@ -84,7 +84,7 @@ struct ManageWorkplacesView: View {
                         workplace.closingMinutes = closingMinutes
                         // 새 직장의 첫 시급은 오늘부터 (날짜는 Pay & breaks에서 바꿀 수 있어요)
                         if let wageCents {
-                            workplace.wages = [WageRate(cents: wageCents, startsOn: Calendar.current.startOfDay(for: .now))]
+                            workplace.setFirstWage(cents: wageCents, startsOn: .now)
                         }
                         store.updateWorkplace(workplace)
                     }
@@ -145,6 +145,7 @@ struct WorkplaceRow: View {
     let onEdit: () -> Void
     let onDelete: () -> Void
     var onRemoveAlias: (String) -> Void = { _ in }
+    @ObservedObject private var premium = PremiumAccess.shared
     
     /// "Employee name: Taylor · Closes 10:00 PM"
     private var detailText: String {
@@ -201,6 +202,38 @@ struct WorkplaceRow: View {
                         Text(workplace.paySummaryText)
                             .font(AppFont.montserrat(11, relativeTo: .caption))
                             .foregroundStyle(AppColor.primary.opacity(0.7))
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            
+            // 직장 위치 화면으로 이동 (교통 준비, Premium)
+            Divider()
+            NavigationLink {
+                WorkplaceLocationView(workplaceID: workplace.id)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "mappin.circle")
+                        .font(.system(size: 14, weight: .medium))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Location")
+                            .font(AppFont.montserrat(13, .semibold, relativeTo: .subheadline))
+                        if premium.isUnlocked(.transit) {
+                            Text(workplace.location?.summaryText ?? "Not set")
+                                .font(AppFont.montserrat(11, relativeTo: .caption))
+                                .foregroundStyle(AppColor.primary.opacity(0.7))
+                                .lineLimit(1)
+                        } else {
+                            Label("Locked", systemImage: "lock.fill")
+                                .font(AppFont.montserrat(11, relativeTo: .caption))
+                                .foregroundStyle(AppColor.primary.opacity(0.7))
+                        }
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
