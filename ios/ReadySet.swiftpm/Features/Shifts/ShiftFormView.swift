@@ -250,12 +250,16 @@ struct ShiftFormView: View {
         .overlay {
             if isShowingNewWorkplace {
                 WorkplaceDialog(
-                    title: "Add New Workplace",
+                    addingWithWage: "Add New Workplace",
                     saveTitle: "Save Workplace",
-                    onSave: { name, nameOnSchedule, closingMinutes in
+                    onSave: { name, nameOnSchedule, closingMinutes, wageCents in
                         var workplace = store.addWorkplace(name: name, nameOnSchedule: nameOnSchedule)
-                        if closingMinutes != nil {
+                        if closingMinutes != nil || wageCents != nil {
                             workplace.closingMinutes = closingMinutes
+                            // 첫 시급: 이 근무 날짜와 오늘 중 더 이른 날부터 (지난 근무도 수입에 계산)
+                            if let wageCents {
+                                workplace.setFirstWage(cents: wageCents, startsOn: min(day, .now))
+                            }
                             store.updateWorkplace(workplace)
                         }
                         workplaceID = workplace.id
