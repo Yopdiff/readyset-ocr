@@ -230,14 +230,9 @@ struct WorkplacePayView: View {
         isEditingWage = false
     }
 
-    /// "17.5" / "17,50" → 1750. 0보다 크고 $1,000 미만일 때만
+    /// "17.5" / "17,50" → 1750. $0.01 ~ $999.99만 (규칙과 테스트는 Earnings.wageCents)
     static func cents(from text: String) -> Int? {
-        let cleaned = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-        guard let amount = Decimal(string: cleaned), amount > 0, amount < 1000 else { return nil }
-        var value = amount * 100
-        var rounded = Decimal()
-        NSDecimalRound(&rounded, &value, 0, .plain)
-        return NSDecimalNumber(decimal: rounded).intValue
+        Earnings.wageCents(from: text)
     }
 
     // MARK: 휴게

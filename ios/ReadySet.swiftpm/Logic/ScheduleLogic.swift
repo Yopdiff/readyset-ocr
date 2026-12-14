@@ -281,6 +281,21 @@ enum Earnings {
             }
     }
 
+    /// 시급 입력 → 센트: "17.5" / "17,50" / ".5" → 1750 / 50.
+    /// 숫자와 소수점(점이나 쉼표) 하나, 소수 두 자리까지만 받아요. $0.01 이상 $999.99 이하.
+    /// ("17.5abc", "0.004"처럼 잘리거나 $0.00이 되는 값은 받지 않아요)
+    static func wageCents(from text: String) -> Int? {
+        let cleaned = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        guard cleaned.range(of: #"^[0-9]{0,3}(\.[0-9]{0,2})?$"#, options: .regularExpression) != nil,
+              cleaned.contains(where: \.isNumber)
+        else { return nil }
+        let parts = cleaned.split(separator: ".", omittingEmptySubsequences: false)
+        let dollars = Int(parts[0].isEmpty ? "0" : parts[0]) ?? 0
+        let fraction = parts.count > 1 ? String(parts[1]) : ""
+        let cents = dollars * 100 + (Int(fraction.padding(toLength: 2, withPad: "0", startingAt: 0)) ?? 0)
+        return cents > 0 ? cents : nil
+    }
+
     // MARK: 글자로 바꾸기
 
     /// 1750 → "$17.50" (캐나다 달러)
