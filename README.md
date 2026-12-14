@@ -22,6 +22,12 @@ npm test
 
 `npm run sync-ios` copies it into the app. `npm test` fails if you forget.
 
+## Checks on every push
+
+GitHub builds the iPhone app and runs all tests on its own Mac, so you can check Swift changes without one. See the Actions tab.
+
+On a Mac you can run the Swift tests yourself with `cd ios && swift test`. (`ios/Package.swift` is only for these tests.)
+
 ## Try the web prototype
 
 ```bash
