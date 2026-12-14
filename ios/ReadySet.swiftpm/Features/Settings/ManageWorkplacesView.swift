@@ -212,37 +212,39 @@ struct WorkplaceRow: View {
             }
             .buttonStyle(.plain)
             
-            // 직장 위치 화면으로 이동 (교통 준비, Premium)
-            Divider()
-            NavigationLink {
-                WorkplaceLocationView(workplaceID: workplace.id)
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "mappin.circle")
-                        .font(.system(size: 14, weight: .medium))
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Location")
-                            .font(AppFont.montserrat(13, .semibold, relativeTo: .subheadline))
-                        if premium.isUnlocked(.transit) {
-                            Text(workplace.location?.summaryText ?? "Not set")
-                                .font(AppFont.montserrat(11, relativeTo: .caption))
-                                .foregroundStyle(AppColor.primary.opacity(0.7))
-                                .lineLimit(1)
-                        } else {
-                            Label("Locked", systemImage: "lock.fill")
-                                .font(AppFont.montserrat(11, relativeTo: .caption))
-                                .foregroundStyle(AppColor.primary.opacity(0.7))
+            // 직장 위치 화면으로 이동 (교통 준비, Premium). 교통이 동작할 때만 보여요
+            if TransitFeature.isLive {
+                Divider()
+                NavigationLink {
+                    WorkplaceLocationView(workplaceID: workplace.id)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "mappin.circle")
+                            .font(.system(size: 14, weight: .medium))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Location")
+                                .font(AppFont.montserrat(13, .semibold, relativeTo: .subheadline))
+                            if premium.isUnlocked(.transit) {
+                                Text(workplace.location?.summaryText ?? "Not set")
+                                    .font(AppFont.montserrat(11, relativeTo: .caption))
+                                    .foregroundStyle(AppColor.primary.opacity(0.7))
+                                    .lineLimit(1)
+                            } else {
+                                Label("Locked", systemImage: "lock.fill")
+                                    .font(AppFont.montserrat(11, relativeTo: .caption))
+                                    .foregroundStyle(AppColor.primary.opacity(0.7))
+                            }
                         }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .accessibilityHidden(true)
                     }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .accessibilityHidden(true)
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             
             // 근무표에서 "나"라고 고른 이름들 (자동 매칭에 쓰임). 잘못 고른 이름을 여기서 지울 수 있어요
             if !workplace.aliases.isEmpty {

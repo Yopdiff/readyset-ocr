@@ -65,14 +65,16 @@ struct SettingsView: View {
                         )
                     }
                     
-                    // 교통 준비: 집 위치 (직장 위치는 Manage workplaces에서)
-                    SettingsSection(title: "Commute") {
-                        SettingsRow(
-                            title: "Home location",
-                            subtitle: home.location?.summaryText ?? "Not set",
-                            route: .homeLocation,
-                            isLocked: !premium.isUnlocked(.transit)
-                        )
+                    // 교통 준비: 집 위치 (직장 위치는 Manage workplaces에서). 교통이 동작할 때만 보여요
+                    if TransitFeature.isLive {
+                        SettingsSection(title: "Commute") {
+                            SettingsRow(
+                                title: "Home location",
+                                subtitle: home.location?.summaryText ?? "Not set",
+                                route: .homeLocation,
+                                isLocked: !premium.isUnlocked(.transit)
+                            )
+                        }
                     }
                     
                     SettingsSection(title: "About") {

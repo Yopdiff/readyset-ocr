@@ -5,6 +5,12 @@ import SwiftUI
 // 지금 실제 앱에서는 항상 "Coming soon"만 보여요. 가짜 버스 정보는 실제 화면에 나오지 않아요.
 // 상태별 화면은 Settings > Developer > Transit samples (테스트 빌드 전용)에서 샘플 데이터로 확인해요.
 
+/// 교통 기능이 실제로 동작하는지 (Phase 4에서 true로).
+/// false인 동안에는 집·직장 주소 입력 화면을 숨겨요: 쓰지 않는 주소를 미리 받아 두지 않기 위해서예요.
+enum TransitFeature {
+    static let isLive = false
+}
+
 enum TransitDirection: Hashable, CaseIterable {
     case toWork, afterWork
     var title: String { self == .toWork ? "To work" : "After work" }
