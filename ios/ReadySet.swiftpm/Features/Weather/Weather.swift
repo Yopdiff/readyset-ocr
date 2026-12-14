@@ -857,6 +857,21 @@ final class WeatherStore: ObservableObject {
         refreshIfNeeded(shifts: shifts)
     }
 
+    /// 날씨 설정·도시·저장된 예보를 모두 지워요 (Settings > Developer > Erase all data)
+    func eraseAll() {
+        fetchTask?.cancel()
+        fetchTask = nil
+        isFetching = false
+        if let defaults {
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("weather.") {
+                defaults.removeObject(forKey: key)
+            }
+        }
+        isEnabled = true
+        city = nil
+        loadCache()
+    }
+
     // MARK: 요청 규칙
 
     /// 지금 근무 중이거나 36시간 안에 시작하는 근무가 있는지

@@ -207,6 +207,7 @@ struct SettingsView: View {
                 Button("Erase", role: .destructive) {
                     store.eraseAllData()
                     home.location = nil      // 집 위치도 같이 지워요
+                    weather.eraseAll()       // 날씨 설정·도시·저장된 예보도
                 }
             } message: {
                 Text("This deletes every workplace, shift and setting on this device. This can't be undone.")
