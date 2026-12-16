@@ -7,6 +7,8 @@ struct HomeView: View {
 
     @EnvironmentObject private var tutorial: TutorialController
     @State private var isShowingAddSchedule = false
+    @State private var isShowingReminderSettings = false   // "Set a shift reminder ›"
+    @EnvironmentObject private var store: ShiftStore
 
     var body: some View {
         NavigationStack {
@@ -28,6 +30,9 @@ struct HomeView: View {
             .navigationDestination(isPresented: $isShowingAddSchedule) {
                 AddScheduleView(onFinish: { isShowingAddSchedule = false })
             }
+            .navigationDestination(isPresented: $isShowingReminderSettings) {
+                ShiftRemindersSettingsView(initialSettings: store.alarmSettings)
+            }
         }
     }
 
@@ -47,9 +52,12 @@ struct HomeView: View {
 
             if let nextShift {
                 // 근무가 있을 때
-                NextShiftCard(shift: nextShift, now: now) {
-                    onOpenCalendar(nextShift.start)
-                }
+                NextShiftCard(
+                    shift: nextShift,
+                    now: now,
+                    onOpenCalendar: { onOpenCalendar(nextShift.start) },
+                    onSetReminder: { isShowingReminderSettings = true }
+                )
                 .padding(.top, 24)
 
                 if !upcoming.isEmpty {
@@ -70,6 +78,10 @@ struct HomeView: View {
                 }
                 .tutorialTarget(.addScheduleButton)
                 .padding(.top, 40)
+                
+                // 근무가 없어도 알람·리마인더 줄은 남겨요 (스위치는 잠김, 설정은 그대로)
+                NoUpcomingShiftAlarmsCard()
+                    .padding(.top, 28)
             }
         }
     }

@@ -279,14 +279,19 @@ struct ReviewScheduleView: View {
                          .overlay {
                              if isShowingNewWorkplace {
                                  WorkplaceDialog(
-                                    title: "Add New Workplace",
+                                    addingWithWage: "Add New Workplace",
                                     saveTitle: "Save Workplace",
                                     initialNameOnSchedule: confirmedLabel ?? result.matchedName
                                         ?? UserDefaults.standard.string(forKey: AppStorageKey.userName) ?? "",
-                                    onSave: { name, nameOnSchedule, closingMinutes in
+                                    onSave: { name, nameOnSchedule, closingMinutes, wageCents in
                                         var workplace = store.addWorkplace(name: name, nameOnSchedule: nameOnSchedule)
-                                        if closingMinutes != nil {
+                                        if closingMinutes != nil || wageCents != nil {
                                             workplace.closingMinutes = closingMinutes
+                                            // 첫 시급: 이 스케줄의 가장 이른 근무와 오늘 중 더 이른 날부터 (지난 근무도 수입에 계산)
+                                            if let wageCents {
+                                                let earliest = result.shifts.map(\.start).min() ?? .now
+                                                workplace.setFirstWage(cents: wageCents, startsOn: min(earliest, .now))
+                                            }
                                             store.updateWorkplace(workplace)
                                         }
                                         withAnimation { isShowingNewWorkplace = false }

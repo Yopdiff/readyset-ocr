@@ -44,6 +44,13 @@ struct AboutView: View {
                     .font(AppFont.montserrat(11, relativeTo: .caption))
                     .foregroundStyle(AppColor.primary.opacity(0.6))
                     .padding(.top, 80)
+                
+                // 날씨 데이터 출처 (출퇴근 날씨)
+                Text(ECCCWeatherAPI.sourceText)
+                    .font(AppFont.montserrat(11, relativeTo: .caption))
+                    .foregroundStyle(AppColor.primary.opacity(0.6))
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 6)
             }
             .foregroundStyle(AppColor.primary)
             .padding(.horizontal, 24)

@@ -2,13 +2,16 @@ import SwiftUI
 
 /// Settings 탭에서 이동할 수 있는 화면들
 enum SettingsRoute: Hashable {
-    case wakeUpAlarm, alarmSound, shiftReminders, workplaces, about
+    case wakeUpAlarm, alarmSound, shiftReminders, workplaces, weather, homeLocation, about
     case privacyPolicy, termsOfService, contactSupport
 }
 
 struct SettingsView: View {
     @EnvironmentObject private var store: ShiftStore
     @EnvironmentObject private var tutorial: TutorialController
+    @ObservedObject private var weather = WeatherStore.shared
+    @ObservedObject private var premium = PremiumAccess.shared
+    @ObservedObject private var home = HomeLocationStore.shared
     @State private var isConfirmingErase = false
     
     var body: some View {
@@ -53,6 +56,27 @@ struct SettingsView: View {
                         )
                     }
                     
+                    SettingsSection(title: "Weather") {
+                        SettingsRow(
+                            title: "Commute weather",
+                            subtitle: weather.isEnabled ? (weather.city?.displayName ?? "On · Choose a city") : "Off",
+                            route: .weather,
+                            isLocked: !premium.isUnlocked(.commuteWeather)   // 무료: 🔒 Locked
+                        )
+                    }
+                    
+                    // 교통 준비: 집 위치 (직장 위치는 Manage workplaces에서). 교통이 동작할 때만 보여요
+                    if TransitFeature.isLive {
+                        SettingsSection(title: "Commute") {
+                            SettingsRow(
+                                title: "Home location",
+                                subtitle: home.location?.summaryText ?? "Not set",
+                                route: .homeLocation,
+                                isLocked: !premium.isUnlocked(.transit)
+                            )
+                        }
+                    }
+                    
                     SettingsSection(title: "About") {
                         SettingsRow(
                             title: "App information",
@@ -86,6 +110,42 @@ struct SettingsView: View {
                         ) {
                             tutorial.restart()
                         }
+                        Divider().padding(.horizontal, 16)
+                        // 무료 사용자 화면 미리 보기 (Premium 잠금 확인용)
+                        Toggle(isOn: $premium.simulateFreeUser) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Simulate free user")
+                                    .font(AppFont.montserrat(14, .semibold, relativeTo: .subheadline))
+                                Text("Shows Premium features as locked.")
+                                    .font(AppFont.montserrat(11, relativeTo: .caption))
+                                    .foregroundStyle(AppColor.primary.opacity(0.7))
+                            }
+                        }
+                        .tint(AppColor.primary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        Divider().padding(.horizontal, 16)
+                        // Transit Assistant 상태별 화면 (샘플 데이터)
+                        NavigationLink {
+                            TransitSamplesView()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Transit samples")
+                                        .font(AppFont.montserrat(14, .semibold, relativeTo: .subheadline))
+                                    Text("See every Transit Assistant state with sample data.")
+                                        .font(AppFont.montserrat(11, relativeTo: .caption))
+                                        .foregroundStyle(AppColor.primary.opacity(0.7))
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 14, weight: .semibold))
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 14)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                         Divider().padding(.horizontal, 16)
                         OCRTestLinkRow()
                         ReminderTestLinkRow()
@@ -130,6 +190,10 @@ struct SettingsView: View {
                     ShiftRemindersSettingsView(initialSettings: store.alarmSettings)
                 case .workplaces:
                     ManageWorkplacesView()
+                case .weather:
+                    WeatherSettingsView()
+                case .homeLocation:
+                    HomeLocationView()
                 case .privacyPolicy:
                     SettingsDetailPlaceholder(title: "Privacy Policy")          // TODO: 출시 준비
                 case .termsOfService:
@@ -140,7 +204,11 @@ struct SettingsView: View {
             }
             .alert("Erase all data?", isPresented: $isConfirmingErase) {
                 Button("Cancel", role: .cancel) { }
-                Button("Erase", role: .destructive) { store.eraseAllData() }
+                Button("Erase", role: .destructive) {
+                    store.eraseAllData()
+                    home.location = nil      // 집 위치도 같이 지워요
+                    weather.eraseAll()       // 날씨 설정·도시·저장된 예보도
+                }
             } message: {
                 Text("This deletes every workplace, shift and setting on this device. This can't be undone.")
             }
@@ -171,6 +239,7 @@ struct SettingsRow: View {
     let title: String
     var subtitle: String? = nil
     let route: SettingsRoute
+    var isLocked = false              // 잠긴 기능: 설명 대신 🔒 Locked (누르면 잠금 카드 화면)
     
     var body: some View {
         NavigationLink(value: route) {
@@ -178,7 +247,11 @@ struct SettingsRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(AppFont.montserrat(14, .semibold, relativeTo: .subheadline))
-                    if let subtitle {
+                    if isLocked {
+                        Label("Locked", systemImage: "lock.fill")
+                            .font(AppFont.montserrat(11, relativeTo: .caption))
+                            .foregroundStyle(AppColor.primary.opacity(0.7))
+                    } else if let subtitle {
                         Text(subtitle)
                             .font(AppFont.montserrat(11, relativeTo: .caption))
                             .foregroundStyle(AppColor.primary.opacity(0.7))

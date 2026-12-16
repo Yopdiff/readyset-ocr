@@ -12,6 +12,13 @@ final class WorkplaceRecord {
     var isArchived: Bool       // 삭제한 직장: 목록에선 숨기고, 기존 근무를 위해 보관
     var createdAt: Date        // 목록 순서용
     var closingMinutes: Int?   // 마감 시간 (자정부터 몇 분). 모르면 nil
+    // Phase 3: 시급·휴게. 모두 기본값이 있어서, 예전에 저장된 직장도 그대로 열려요 (기존 데이터 유지)
+    var wagesData: Data? = nil          // [WageRate]를 JSON으로 저장. nil이면 시급 없음
+    var breakMinutes: Int = 0
+    var breakIsPaid: Bool = false
+    var breakMinShiftMinutes: Int = 0
+    // Phase 4 준비: 직장 위치 (PlaceLocation JSON). 기본값 nil이라 기존 데이터 그대로
+    var locationData: Data? = nil
     
     init(from workplace: Workplace) {
         self.id = workplace.id
@@ -22,6 +29,11 @@ final class WorkplaceRecord {
         self.isArchived = false
         self.createdAt = .now
         self.closingMinutes = workplace.closingMinutes
+        self.wagesData = encodeWages(workplace.wages)
+        self.breakMinutes = workplace.breakRule.minutes
+        self.breakIsPaid = workplace.breakRule.isPaid
+        self.breakMinShiftMinutes = workplace.breakRule.minShiftMinutes
+        self.locationData = encodeLocation(workplace.location)
     }
     
     func update(from workplace: Workplace) {
@@ -30,7 +42,33 @@ final class WorkplaceRecord {
         aliases = workplace.aliases
         colorName = workplace.color.rawValue
         closingMinutes = workplace.closingMinutes
+        wagesData = encodeWages(workplace.wages)
+        breakMinutes = workplace.breakRule.minutes
+        breakIsPaid = workplace.breakRule.isPaid
+        breakMinShiftMinutes = workplace.breakRule.minShiftMinutes
+        locationData = encodeLocation(workplace.location)
     }
+}
+
+/// 시급 기록 → JSON (비어 있으면 nil)
+private func encodeWages(_ wages: [WageRate]) -> Data? {
+    wages.isEmpty ? nil : try? JSONEncoder().encode(wages)
+}
+
+/// JSON → 시급 기록 (없거나 읽을 수 없으면 빈 목록)
+private func decodeWages(_ data: Data?) -> [WageRate] {
+    guard let data else { return [] }
+    return (try? JSONDecoder().decode([WageRate].self, from: data)) ?? []
+}
+
+/// 위치 → JSON (없으면 nil)
+private func encodeLocation(_ location: PlaceLocation?) -> Data? {
+    location.flatMap { try? JSONEncoder().encode($0) }
+}
+
+/// JSON → 위치 (없거나 읽을 수 없으면 nil)
+private func decodeLocation(_ data: Data?) -> PlaceLocation? {
+    data.flatMap { try? JSONDecoder().decode(PlaceLocation.self, from: $0) }
 }
 
 /// 기기에 저장되는 근무
@@ -62,7 +100,14 @@ extension Workplace {
             nameOnSchedule: record.nameOnSchedule,
             aliases: record.aliases,
             color: WorkplaceColor(rawValue: record.colorName) ?? .blue,
-            closingMinutes: record.closingMinutes
+            closingMinutes: record.closingMinutes,
+            wages: decodeWages(record.wagesData),
+            breakRule: BreakRule(
+                minutes: record.breakMinutes,
+                isPaid: record.breakIsPaid,
+                minShiftMinutes: record.breakMinShiftMinutes
+            ),
+            location: decodeLocation(record.locationData)
         )
     }
 }
