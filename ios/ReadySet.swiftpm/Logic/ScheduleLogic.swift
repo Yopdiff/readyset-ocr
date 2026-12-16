@@ -19,7 +19,12 @@ enum ShiftSchedule {
 enum AlarmCalculator {
     /// 기상 알람 시간 = 근무 시작 − 기상 준비 시간
     static func wakeUpTime(for shift: Shift, settings: AlarmSettings) -> Date {
-        shift.start.addingTimeInterval(-Double(settings.wakeUpMinutesBefore) * 60)
+        shift.start.addingTimeInterval(-Double(wakeUpMinutes(for: shift.workplace, settings: settings)) * 60)
+    }
+    
+    /// 근무 몇 분 전에 깨울지: 직장에 따로 정한 시간이 있으면 그 시간, 없으면 기본 기상 알람
+    static func wakeUpMinutes(for workplace: Workplace, settings: AlarmSettings) -> Int {
+        workplace.commute.wakeUp?.totalMinutes ?? settings.wakeUpMinutesBefore
     }
     
     /// 모든 리마인더 시간 (빠른 순). 리마인더가 꺼져 있으면 빈 목록

@@ -34,6 +34,17 @@ struct WakeUpAlarmSettingsView: View {
         !WakeUpPreset.all.contains { $0.minutes == minutes }
     }
     
+    /// 자기만의 기상 시간이 있는 직장은 여기서 바꿔도 그대로예요
+    private var exceptionText: String? {
+        let names = store.workplaces.filter { $0.commute.wakeUp != nil }.map(\.name)
+        guard !names.isEmpty else { return nil }
+        return "\(names.formatted(.list(type: .and))) \(names.count == 1 ? "keeps its" : "keep their") own wake-up time."
+    }
+    
+    private var scopeNote: String {
+        "Changes here will update all scheduled wake-up alarms.\(exceptionText.map { " \($0)" } ?? "")"
+    }
+    
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
@@ -77,7 +88,7 @@ struct WakeUpAlarmSettingsView: View {
                 AlarmExampleCard(minutesBefore: minutes)
                     .padding(.top, 20)
                 
-                SettingsNote(text: "Changes here will update all scheduled wake-up alarms.")
+                SettingsNote(text: scopeNote)
                     .padding(.top, 12)
             }
             .foregroundStyle(AppColor.primary)
@@ -121,7 +132,7 @@ struct WakeUpAlarmSettingsView: View {
                 dismiss()
             }
         } message: {
-            Text("Every wake-up alarm will ring \(TextFormat.longDuration(minutes: minutes)) before its shift, including shifts you've already added.")
+            Text("Wake-up alarms will ring \(TextFormat.longDuration(minutes: minutes)) before your shifts, including shifts you've already added.\(exceptionText.map { " \($0)" } ?? "")")
         }
     }
 }

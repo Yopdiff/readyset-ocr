@@ -49,6 +49,7 @@ final class ShiftStore: ObservableObject {
     private let defaults: UserDefaults
     private let save: (ModelContext) throws -> Void           // 테스트에서 저장 실패를 흉내 낼 수 있게
     private var syncTask: Task<Void, Never>?                  // 알람·리마인더 다시 맞추는 작업
+    private var syncCount = 0                                 // 몇 번째 작업인지 (밀린 작업은 건너뛰고 마지막만 해요)
     
     // MARK: - 만들기
     
@@ -390,9 +391,12 @@ final class ShiftStore: ObservableObject {
     private func scheduleReminderSync() {
         guard let syncer else { return }   // 프리뷰·임시 저장소는 알람을 건드리지 않음
         let previous = syncTask
+        syncCount += 1
+        let number = syncCount
         syncTask = Task { [weak self] in
             await previous?.value
-            guard let self else { return }
+            // 기다리는 동안 또 바뀌었으면 건너뛰기: 뒤의 작업이 마지막 상태로 맞춰요
+            guard let self, number == self.syncCount else { return }
             // 알람(앱의 핵심)을 먼저: 권한 창이 연달아 뜰 때 더 중요한 알람 권한을 먼저 묻게
             let alarms = await syncer.syncAlarms(self.shifts, self.alarmSettings)
             self.alarmAccess = alarms.access

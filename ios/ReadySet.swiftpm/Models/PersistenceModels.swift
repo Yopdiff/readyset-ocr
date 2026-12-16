@@ -19,6 +19,8 @@ final class WorkplaceRecord {
     var breakMinShiftMinutes: Int = 0
     // Phase 4 준비: 직장 위치 (PlaceLocation JSON). 기본값 nil이라 기존 데이터 그대로
     var locationData: Data? = nil
+    // 이 직장만의 기상 시간, 출퇴근 버스 (Commute JSON). 기본값 nil이라 기존 데이터 그대로
+    var commuteData: Data? = nil
     
     init(from workplace: Workplace) {
         self.id = workplace.id
@@ -34,6 +36,7 @@ final class WorkplaceRecord {
         self.breakIsPaid = workplace.breakRule.isPaid
         self.breakMinShiftMinutes = workplace.breakRule.minShiftMinutes
         self.locationData = encodeLocation(workplace.location)
+        self.commuteData = encodeCommute(workplace.commute)
     }
     
     func update(from workplace: Workplace) {
@@ -46,6 +49,7 @@ final class WorkplaceRecord {
         breakMinutes = workplace.breakRule.minutes
         breakIsPaid = workplace.breakRule.isPaid
         breakMinShiftMinutes = workplace.breakRule.minShiftMinutes
+        commuteData = encodeCommute(workplace.commute)
         locationData = encodeLocation(workplace.location)
     }
 }
@@ -69,6 +73,16 @@ private func encodeLocation(_ location: PlaceLocation?) -> Data? {
 /// JSON → 위치 (없거나 읽을 수 없으면 nil)
 private func decodeLocation(_ data: Data?) -> PlaceLocation? {
     data.flatMap { try? JSONDecoder().decode(PlaceLocation.self, from: $0) }
+}
+
+/// 출퇴근 정보 → JSON (비어 있으면 nil)
+private func encodeCommute(_ commute: Commute) -> Data? {
+    commute.isEmpty ? nil : try? JSONEncoder().encode(commute)
+}
+
+/// JSON → 출퇴근 정보 (없거나 읽을 수 없으면 빈 값 → 기본 기상 알람)
+private func decodeCommute(_ data: Data?) -> Commute {
+    data.flatMap { try? JSONDecoder().decode(Commute.self, from: $0) } ?? Commute()
 }
 
 /// 기기에 저장되는 근무
@@ -107,7 +121,8 @@ extension Workplace {
                 isPaid: record.breakIsPaid,
                 minShiftMinutes: record.breakMinShiftMinutes
             ),
-            location: decodeLocation(record.locationData)
+            location: decodeLocation(record.locationData),
+            commute: decodeCommute(record.commuteData)
         )
     }
 }

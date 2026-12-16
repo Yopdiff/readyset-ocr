@@ -46,6 +46,7 @@ struct ContentView: View {
         }
         .animation(.easeInOut(duration: 0.35), value: hasCompletedOnboarding)
         .preferredColorScheme(.light)
+        .modifier(TransitUpdates(store: store))
         .environmentObject(store)
         .environmentObject(tutorial)
         // 앱으로 돌아올 때마다 (권한 창을 닫은 직후 포함) 리마인더 다시 맞추기
@@ -159,4 +160,31 @@ struct ContentView: View {
 
 #Preview {
     ContentView()
+}
+
+/// 버스 시간표를 제때 받고 (고른 노선만, 하루에 한 번), 바뀌면 리마인더의 버스 줄을 다시 맞춰요.
+/// 기상 알람 시각은 절대 바꾸지 않아요.
+private struct TransitUpdates: ViewModifier {
+    @ObservedObject var store: ShiftStore
+    @ObservedObject private var transit = TransitStore.shared
+    @ObservedObject private var premium = PremiumAccess.shared
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(store: ShiftStore) { self.store = store }
+
+    func body(content: Content) -> some View {
+        content
+            .task { refresh() }
+            .onChange(of: scenePhase) { _, phase in if phase == .active { refresh() } }
+            .onChange(of: store.workplaces) { _, _ in refresh() }
+            .onChange(of: premium.isUnlocked(.transit)) { _, _ in
+                refresh()
+                store.refreshReminders()
+            }
+            .onChange(of: transit.builtDates) { _, _ in store.refreshReminders() }
+    }
+
+    private func refresh() {
+        transit.refreshIfNeeded(workplaces: store.workplaces, shifts: store.shifts)
+    }
 }

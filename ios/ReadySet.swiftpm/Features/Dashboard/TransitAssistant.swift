@@ -1,14 +1,14 @@
 import SwiftUI
 
-// MARK: - Transit Assistant (UI만)
-// 실제 교통 데이터 연동, 경로 검색, 위치는 Phase 4에서 해요.
-// 지금 실제 앱에서는 항상 "Coming soon"만 보여요. 가짜 버스 정보는 실제 화면에 나오지 않아요.
+// MARK: - Transit Assistant
+// 직장마다 고른 버스(Manage workplaces > Commute)의 예정 시각을 근무에 맞춰 보여 줘요.
+// 계산은 Logic/BusPlanner, 시간표는 TransitStore. 환승과 실시간 지연은 아직 없어요.
 // 상태별 화면은 Settings > Developer > Transit samples (테스트 빌드 전용)에서 샘플 데이터로 확인해요.
 
-/// 교통 기능이 실제로 동작하는지 (Phase 4에서 true로).
+/// 버스는 사용자가 고른 정류장으로 계산해서 주소가 필요 없어요.
 /// false인 동안에는 집·직장 주소 입력 화면을 숨겨요: 쓰지 않는 주소를 미리 받아 두지 않기 위해서예요.
 enum TransitFeature {
-    static let isLive = false
+    static let needsAddresses = false
 }
 
 enum TransitDirection: Hashable, CaseIterable {
@@ -40,26 +40,70 @@ struct TransitLeg: Identifiable, Hashable {
 /// 한 방향의 추천 경로
 struct TransitPlan: Hashable {
     let workplace: Workplace
-    let shiftTimeText: String     // "Shift starts 5 PM" / "Shift ends 2 PM"
-    let departure: Date
-    let arrival: Date
+    let shiftTimeText: String     // "Shift starts 5:00 PM" / "Shift ends 2:00 PM"
+    let bus: BusCommute
     let legs: [TransitLeg]
-    var minutesBeforeShift: Int? = nil   // 출근만: 근무 시작 전 여유 시간
-    var delayMinutes: Int? = nil         // 지연이 있으면
+    let minutesBeforeShift: Int?  // 출근만: 근무 시작 전 여유 시간
+    let notes: [String]           // 놓쳤을 때 다음 버스, 막차
+    let builtText: String         // 시간표를 만든 날
+
+    var departure: Date { bus.leave }
+    var arrival: Date { bus.arrive }
+
+    init(_ direction: TransitDirection, bus: BusCommute, shift: Shift, timetable: BusTimetable) {
+        func minutes(_ from: Date, _ to: Date) -> Int { Int(to.timeIntervalSince(from) / 60) }
+        let trip = bus.trip
+        workplace = shift.workplace
+        self.bus = bus
+        builtText = timetable.built
+
+        var legs: [TransitLeg] = []
+        if trip.walkBeforeMinutes > 0 {
+            legs.append(TransitLeg(kind: .walk, minutes: trip.walkBeforeMinutes, departs: bus.leave, to: trip.fromStopName))
+        }
+        legs.append(TransitLeg(kind: trip.isTrain ? .train : .bus, minutes: minutes(bus.ride.departure, bus.ride.arrival),
+                               line: trip.routeName, departs: bus.ride.departure, from: trip.fromStopName, to: trip.toStopName))
+        if trip.walkAfterMinutes > 0 {
+            legs.append(TransitLeg(kind: .walk, minutes: trip.walkAfterMinutes, departs: bus.ride.arrival))
+        }
+        self.legs = legs
+
+        var notes: [String] = []
+        if direction == .toWork {
+            shiftTimeText = "Shift starts \(shift.start.shortTimeText)"
+            minutesBeforeShift = minutes(bus.arrive, shift.start)
+            if let next = bus.following {
+                let early = minutes(bus.arrival(of: next), shift.start)
+                let result = early > 0 ? "\(early) min early" : early == 0 ? "right at your start time" : "\(-early) min late"
+                notes.append("If you miss it: next at \(next.departure.shortTimeText), \(result).")
+            } else {
+                notes.append("If you miss it, there's no other one close to your shift.")
+            }
+        } else {
+            shiftTimeText = "Shift ends \(shift.end.shortTimeText)"
+            minutesBeforeShift = nil
+            if bus.isLast {
+                notes.append("This is the last one.")
+            } else {
+                if let next = bus.following { notes.append("If you miss it: next at \(next.departure.shortTimeText).") }
+                if let last = bus.last { notes.append("Last one: \(last.departure.shortTimeText).") }
+            }
+        }
+        self.notes = notes
+    }
 
     var totalMinutes: Int { max(0, Int(arrival.timeIntervalSince(departure) / 60)) }
 }
 
 /// 카드에 보여 줄 상태
 enum TransitState: Hashable {
-    case comingSoon                              // 기능 준비 전 (지금 실제 앱)
-    case setup                                   // 처음: 집·직장 위치 없음
-    case missingWorkplaceLocation(Workplace)
-    case missingHomeLocation
+    case setup(Workplace)                        // 이 직장에 고른 버스가 없음
     case loading
-    case error
+    case error                                   // 시간표를 아직 받지 못함
     case noShift
-    case noRoute
+    case noBus(Workplace, title: String, detail: String)   // 근무에 맞는 버스가 없음 (또는 이미 떠남)
+    case notPublished                            // 이 날짜의 시간표가 아직 없음
+    case stopsChanged(Workplace)                 // 고른 정류장이 시간표에서 사라짐
     case ready(TransitPlan)
 }
 
@@ -68,6 +112,8 @@ enum TransitState: Hashable {
 struct TransitAssistantSection: View {
     let toWork: TransitState
     let afterWork: TransitState
+    var editableIDs: Set<UUID> = []               // Commute 화면을 열 수 있는 직장 (지운 직장은 없음)
+    var onOpenCommute: (UUID) -> Void = { _ in }
     @State private var direction: TransitDirection = .toWork
     @State private var isDetailsExpanded = false
 
@@ -92,47 +138,38 @@ struct TransitAssistantSection: View {
 
     @ViewBuilder
     private var cardContent: some View {
-        if toWork == .comingSoon && afterWork == .comingSoon {
-            message(symbol: "clock", title: "Transit Assistant · Coming soon",
-                    detail: "Departure times for your shifts are on the way.")
-        } else {
-            // 출근·퇴근 중 하나만 보여 줘요 (둘을 길게 나열하지 않음)
-            DashboardSegmented(options: TransitDirection.allCases, selection: $direction) { $0.title }
-                .padding(.bottom, 14)
-            stateView(direction == .toWork ? toWork : afterWork)
-        }
+        // 출근·퇴근 중 하나만 보여 줘요 (둘을 길게 나열하지 않음)
+        DashboardSegmented(options: TransitDirection.allCases, selection: $direction) { $0.title }
+            .padding(.bottom, 14)
+        stateView(direction == .toWork ? toWork : afterWork)
     }
 
     @ViewBuilder
     private func stateView(_ state: TransitState) -> some View {
         switch state {
-        case .comingSoon:
-            message(symbol: "clock", title: "Transit Assistant · Coming soon",
-                    detail: "Departure times for your shifts are on the way.")
-        case .setup:
-            message(symbol: "map", title: "Plan your commute",
-                    detail: "Add your home and workplace locations to see when to leave.")
-        case .missingWorkplaceLocation(let workplace):
-            message(symbol: "mappin.slash", title: "Set your workplace location",
-                    detail: "Add a location for \(workplace.name) to plan this trip.")
-        case .missingHomeLocation:
-            message(symbol: "house", title: "Set your home location",
-                    detail: "Add your home location to plan your trips.")
+        case .setup(let workplace):
+            commuteLink(workplace, symbol: "bus", title: direction == .toWork ? "Add your bus to work" : "Add your bus home",
+                        detail: "Choose the bus or CTrain you take for \(workplace.name). \(TransitStore.cityName) only for now.")
         case .loading:
             HStack(spacing: 10) {
                 ProgressView()
-                Text("Finding your commute…")
+                Text("Getting the timetable…")
                     .font(AppFont.montserrat(14, relativeTo: .body))
             }
         case .error:
-            message(symbol: "exclamationmark.triangle", title: "Transit information unavailable",
-                    detail: "Please try again later.")
+            message(symbol: "exclamationmark.triangle", title: "Timetable not downloaded yet",
+                    detail: "Check your connection, then open the app again in a few minutes.")
         case .noShift:
             message(symbol: "calendar", title: "No upcoming commute",
                     detail: "Add a shift to see when to leave.")
-        case .noRoute:
-            message(symbol: "bus", title: "No transit available",
-                    detail: "We couldn't find a transit route for this trip.")
+        case .noBus(let workplace, let title, let detail):
+            commuteLink(workplace, symbol: "bus", title: title, detail: detail)
+        case .notPublished:
+            message(symbol: "calendar.badge.clock", title: "No timetable for this date yet",
+                    detail: "It appears here once the city publishes it.")
+        case .stopsChanged(let workplace):
+            commuteLink(workplace, symbol: "exclamationmark.triangle", title: "Choose your bus again",
+                        detail: "Your stops are no longer in the timetable for this route.")
         case .ready(let plan):
             planView(plan)
         }
@@ -157,7 +194,7 @@ struct TransitAssistantSection: View {
         // 추천 출발 시각 (가장 크게) + 총 소요 시간
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
-                caption(plan.delayMinutes == nil ? "Recommended departure" : "Leave earlier")
+                caption("Leave by")
                 Text(timeText(plan.departure))
                     .font(AppFont.montserrat(30, .semibold, relativeTo: .title))
                     .lineLimit(1)
@@ -171,11 +208,6 @@ struct TransitAssistantSection: View {
             }
         }
         .padding(.top, 12)
-
-        if let delay = plan.delayMinutes {
-            caption("Delayed by \(delay) min")
-                .padding(.top, 4)
-        }
 
         legsRow(plan.legs)
             .padding(.top, 12)
@@ -192,6 +224,7 @@ struct TransitAssistantSection: View {
                 if let buffer = plan.minutesBeforeShift {
                     caption("\(buffer) minutes before your shift.")
                 }
+                ForEach(plan.notes, id: \.self) { caption($0) }
             }
             Spacer(minLength: 0)
         }
@@ -257,7 +290,7 @@ struct TransitAssistantSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Trip details")
                         .font(AppFont.montserrat(14, .semibold, relativeTo: .body))
-                    caption("Scheduled transit times")
+                    caption("Scheduled times, not live")
                 }
                 Spacer()
                 Image(systemName: isDetailsExpanded ? "chevron.up" : "chevron.down")
@@ -296,6 +329,9 @@ struct TransitAssistantSection: View {
                     Text(direction == .toWork ? "Arrive at \(plan.workplace.name)" : "Arrive home")
                         .font(AppFont.montserrat(12, .semibold, relativeTo: .caption))
                 }
+                caption("Timetable from \(plan.builtText). Buses can be early or late. \(TransitStore.attribution)")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
             }
             .padding(.top, 12)
         }
@@ -330,6 +366,27 @@ struct TransitAssistantSection: View {
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// 누르면 그 직장의 Commute 화면으로
+    @ViewBuilder
+    private func commuteLink(_ workplace: Workplace, symbol: String, title: String, detail: String) -> some View {
+        if editableIDs.contains(workplace.id) {
+            Button {
+                onOpenCommute(workplace.id)
+            } label: {
+                HStack(spacing: 8) {
+                    message(symbol: symbol, title: title, detail: detail)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            message(symbol: symbol, title: title, detail: detail)
+        }
     }
 
     private func caption(_ text: String) -> some View {
@@ -391,25 +448,19 @@ struct HomeTransitRow: View {
         .accessibilityLabel("\(text.title). \(text.detail)")
     }
 
-    /// "Leave at 4:15 PM" / "Bus 3 · 32 min · Arrive 4:47 PM" (마침표 없음, 홈 줄 규칙)
+    /// "Leave by 4:15 PM" / "Bus 3 at 4:22 PM · Arrive 4:47 PM" (마침표 없음, 홈 줄 규칙)
     static func text(for state: TransitState) -> (title: String, detail: String) {
         switch state {
         case .ready(let plan):
-            let time = { (date: Date) in date.formatted(date: .omitted, time: .shortened) }
-            let firstRide = plan.legs.first { $0.kind != .walk }
-            let ride = firstRide.map { "\($0.kind == .bus ? "Bus" : "Train") \($0.line ?? "")" }
-            let detail = [ride, "\(plan.totalMinutes) min", "Arrive \(time(plan.arrival))"]
-                .compactMap { $0 }.joined(separator: " · ")
-            return (plan.delayMinutes == nil ? "Leave at \(time(plan.departure))"
-                                             : "Leave earlier · \(time(plan.departure))", detail)
-        case .comingSoon: return ("Transit Assistant", "Coming soon")
-        case .setup: return ("Plan your commute", "Add your home and workplace locations")
-        case .missingWorkplaceLocation(let workplace): return ("Set your workplace location", workplace.name)
-        case .missingHomeLocation: return ("Set your home location", "Needed to plan your trips")
-        case .loading: return ("Finding your commute…", "Transit Assistant")
-        case .error: return ("Transit information unavailable", "Please try again later")
+            return ("Leave by \(plan.departure.shortTimeText)",
+                    "\(plan.bus.trip.vehicleName) at \(plan.bus.ride.departure.shortTimeText) · Arrive \(plan.arrival.shortTimeText)")
+        case .setup(let workplace): return ("Add your bus to work", workplace.name)
+        case .loading: return ("Getting the timetable…", "Transit Assistant")
+        case .error: return ("Timetable not downloaded yet", "Check your connection")
         case .noShift: return ("No upcoming commute", "Transit Assistant")
-        case .noRoute: return ("No transit available", "No route found for this trip")
+        case .noBus(_, let title, _): return (title, "See Dashboard for the next one")
+        case .notPublished: return ("No timetable for this date yet", "Transit Assistant")
+        case .stopsChanged: return ("Choose your bus again", "Your stops are no longer in the timetable")
         }
     }
 }
@@ -480,44 +531,37 @@ struct TransitSamplesView: View {
     static var samples: [Sample] {
         let workplace = Workplace(name: "Sample Restaurant", color: .blue)
         let start = Calendar.current.date(bySettingHour: 17, minute: 0, second: 0, of: .now) ?? .now
-        let end = Calendar.current.date(bySettingHour: 23, minute: 0, second: 0, of: .now) ?? .now
+        let shift = Shift(workplace: workplace, start: start, end: start.addingTimeInterval(6 * 3600))
+        let timetable = BusTimetable(version: 1, route: "3", name: "Sample", train: false, timezone: "America/Edmonton",
+                                     built: "2026-12-14", stops: [], directions: [], patterns: [], profiles: [], days: [], dates: [:])
+        let trip = BusTrip(cityID: "sample", routeID: "3", routeName: "3", isTrain: false,
+                           fromStopID: "1", fromStopName: "Stop A", toStopID: "2", toStopName: "Stop B",
+                           walkBeforeMinutes: 5, walkAfterMinutes: 7)
 
-        func plan(depart: Date, legs: [(TransitLeg.Kind, Int, String?)], shiftText: String,
-                  buffer: Int?, delay: Int? = nil) -> TransitPlan {
-            var cursor = depart
-            var built: [TransitLeg] = []
-            for (kind, minutes, line) in legs {
-                built.append(TransitLeg(kind: kind, minutes: minutes, line: line, departs: cursor,
-                                        from: kind == .walk ? nil : "Stop A",
-                                        to: kind == .walk ? (built.isEmpty ? "Stop A" : "destination") : "Stop B"))
-                cursor = cursor.addingTimeInterval(Double(minutes) * 60)
-            }
-            return TransitPlan(workplace: workplace, shiftTimeText: shiftText, departure: depart, arrival: cursor,
-                               legs: built, minutesBeforeShift: buffer, delayMinutes: delay)
+        func ride(_ date: Date, _ minutes: Double) -> BusRide {
+            BusRide(departure: date.addingTimeInterval(minutes * 60),
+                    arrival: date.addingTimeInterval((minutes + 20) * 60), serviceDay: "")
         }
-
-        let toWork = plan(depart: start.addingTimeInterval(-45 * 60),
-                          legs: [(.walk, 5, nil), (.bus, 20, "3"), (.walk, 7, nil)],
-                          shiftText: "Shift starts \(start.formatted(date: .omitted, time: .shortened))", buffer: 13)
-        let home = plan(depart: end.addingTimeInterval(10 * 60),
-                        legs: [(.walk, 4, nil), (.train, 15, "Red Line"), (.bus, 9, "72"), (.walk, 6, nil)],
-                        shiftText: "Shift ends \(end.formatted(date: .omitted, time: .shortened))", buffer: nil)
-        let delayed = plan(depart: start.addingTimeInterval(-52 * 60),
-                           legs: [(.walk, 5, nil), (.bus, 27, "3"), (.walk, 7, nil)],
-                           shiftText: "Shift starts \(start.formatted(date: .omitted, time: .shortened))",
-                           buffer: 13, delay: 7)
+        func ready(_ direction: TransitDirection, _ bus: BusCommute) -> TransitState {
+            .ready(TransitPlan(direction, bus: bus, shift: shift, timetable: timetable))
+        }
+        let toWork = ready(.toWork, BusCommute(trip: trip, ride: ride(start, -40), following: ride(start, -25)))
+        let home = ready(.afterWork, BusCommute(trip: trip, ride: ride(shift.end, 10),
+                                                following: ride(shift.end, 40), last: ride(shift.end, 70)))
+        let lastBus = ready(.afterWork, BusCommute(trip: trip, ride: ride(shift.end, 10), last: ride(shift.end, 10)))
 
         return [
-            Sample(title: "Normal", toWork: .ready(toWork), afterWork: .ready(home)),
-            Sample(title: "Delayed", toWork: .ready(delayed), afterWork: .ready(home)),
-            Sample(title: "No available route", toWork: .noRoute, afterWork: .noRoute),
-            Sample(title: "Missing workplace address", toWork: .missingWorkplaceLocation(workplace), afterWork: .missingWorkplaceLocation(workplace)),
-            Sample(title: "Missing home address", toWork: .missingHomeLocation, afterWork: .missingHomeLocation),
-            Sample(title: "Initial setup", toWork: .setup, afterWork: .setup),
+            Sample(title: "Normal", toWork: toWork, afterWork: home),
+            Sample(title: "Last bus home", toWork: toWork, afterWork: lastBus),
+            Sample(title: "No bus in time",
+                   toWork: .noBus(workplace, title: "No bus fits this shift", detail: "No Bus 3 in time for your 5:00 AM shift. The next one gets you there at 5:40 AM."),
+                   afterWork: .noBus(workplace, title: "No bus fits this shift", detail: "No Bus 3 soon after your shift ends at 2:00 AM.")),
+            Sample(title: "Initial setup", toWork: .setup(workplace), afterWork: .setup(workplace)),
             Sample(title: "Loading", toWork: .loading, afterWork: .loading),
-            Sample(title: "Error", toWork: .error, afterWork: .error),
-            Sample(title: "No eligible shift", toWork: .noShift, afterWork: .noShift),
-            Sample(title: "Not implemented (real app)", toWork: .comingSoon, afterWork: .comingSoon)
+            Sample(title: "Not downloaded", toWork: .error, afterWork: .error),
+            Sample(title: "Date not published", toWork: .notPublished, afterWork: .notPublished),
+            Sample(title: "Stops changed", toWork: .stopsChanged(workplace), afterWork: .stopsChanged(workplace)),
+            Sample(title: "No eligible shift", toWork: .noShift, afterWork: .noShift)
         ]
     }
 }

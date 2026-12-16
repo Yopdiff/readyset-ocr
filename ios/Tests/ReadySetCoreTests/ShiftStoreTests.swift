@@ -50,7 +50,10 @@ final class ShiftStoreTests: XCTestCase {
         let first = try openStore()
         let place = first.addWorkplace(name: "Café A", nameOnSchedule: "Jamie")
         first.addAlias("J. Park", to: place.id)
-        var saved = shift(at(2027, 3, 1, 22), at: place)
+        var latest = first.workplaces[0]
+        latest.commute = Commute(wakeUp: WakeUpPlan(getReadyMinutes: 50, travelMinutes: 25), toWork: .sample)
+        first.updateWorkplace(latest)
+        var saved = shift(at(2027, 3, 1, 22), at: latest)
         saved.wakeUpAlarmOff = true
         first.addShifts([saved])
         first.alarmSettings.wakeUpMinutesBefore = 45
@@ -61,6 +64,8 @@ final class ShiftStoreTests: XCTestCase {
         XCTAssertEqual(second.shifts.first?.start, saved.start)
         XCTAssertEqual(second.shifts.first?.wakeUpAlarmOff, true)
         XCTAssertEqual(second.workplaces.first?.aliases, ["J. Park"])
+        XCTAssertEqual(second.workplaces.first?.commute, latest.commute)
+        XCTAssertEqual(second.shifts.first?.workplace.commute, latest.commute)
         XCTAssertEqual(second.alarmSettings.wakeUpMinutesBefore, 45)
         await second.waitForSync()
     }
@@ -75,6 +80,21 @@ final class ShiftStoreTests: XCTestCase {
         XCTAssertTrue(log.alarmCalls.isEmpty, "an empty list here would cancel every alarm")
     }
     
+    func testManyQuickChangesSetTheAlarmsOnceWithTheLastValue() async throws {
+        let store = try openStore()
+        var place = store.addWorkplace(name: "Café A", nameOnSchedule: "")
+        store.addShifts([shift(at(2027, 3, 1, 9), at: place)])
+        await store.waitForSync()
+        let before = log.alarmCalls.count
+        for minutes in stride(from: 5, through: 100, by: 5) {
+            place.commute.wakeUp = WakeUpPlan(getReadyMinutes: 60, travelMinutes: minutes)
+            store.updateWorkplace(place)
+        }
+        await store.waitForSync()
+        XCTAssertEqual(log.alarmCalls.count, before + 1)
+        XCTAssertEqual(log.alarmCalls.last?.first?.workplace.commute.wakeUp?.travelMinutes, 100)
+    }
+
     func testFailedSaveWarnsThenRetriesWhenTheAppComesBack() async throws {
         var isDiskFull = true
         let store = try ShiftStore(container: container(), syncer: syncer, defaults: defaults) { context in
