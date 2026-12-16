@@ -197,14 +197,25 @@ enum ParserScript {
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   const MONTH_RE = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
   const WEEKDAY = /^(mon|tue|wed|thu|fri|sat|sun)[a-z]*[,.]?$|^[월화수목금토일](요일)?[,.]?$/i;
-  const DATE_PATTERNS = [
+  // each md() gives [month, day] or, when the year is written, [month, day, year]
+  const datePatterns = (dayFirst) => [
+    // 2026-11-23, 2026/11/23
+    { re: /(?<!\d)(20\d{2})([-/.])(\d{1,2})\2(\d{1,2})(?!\d)/g, md: (m) => [+m[3], +m[4], +m[1]] },
+    // 11/23/2026, 11/23/26, 11-23-2026
+    {
+      re: /(?<![\d/.-])(\d{1,2})(?:\/(\d{1,2})\/(\d{4}|\d{2})|([-.])(\d{1,2})\4(\d{4}))(?![\d/])/g,
+      md: (m) => {
+        const a = +m[1], b = +(m[2] || m[5]), y = +(m[3] || m[6]);
+        return [...((dayFirst || a > 12) ? [b, a] : [a, b]), y < 100 ? 2000 + y : y];
+      },
+    },
     // 23-Nov, 23 Nov, 23.Nov (day first). Listed before "Nov 24" so "23-Nov 24-Nov" isn't read as Nov 24.
     {
       re: new RegExp('(?<![\\d/])(\\d{1,2})[-\\s.]?(' + MONTH_RE + ')(?![a-z])', 'gi'),
       md: (m) => [MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1, +m[1]],
     },
-    // 10/26  (month/day)
-    { re: /(?<![\d/])(\d{1,2})\s?\/\s?(\d{1,2})(?![\d/])/g, md: (m) => [+m[1], +m[2]] },
+    // 10/26  (month/day, or day/month when the whole schedule is written that way)
+    { re: /(?<![\d/])(\d{1,2})\s?\/\s?(\d{1,2})(?![\d/])/g, md: (m) => (dayFirst ? [+m[2], +m[1]] : [+m[1], +m[2]]) },
     // Oct 26, MonOct26, Nov l (OCR reads "1" as "l")
     {
       re: new RegExp('(?:(?<![a-z])|(?<=mon|tue|wed|thu|fri|sat|sun))(' + MONTH_RE + ')\\.?,?\\s?(\\d{1,2}|[li]\\d?|\\d[lio])(?![\\d:a-z])', 'gi'),
@@ -213,6 +224,23 @@ enum ParserScript {
     // 10월 26일
     { re: /(\d{1,2})\s?월\s?(\d{1,2})\s?일/g, md: (m) => [+m[1], +m[2]] },
   ];
+
+  /**
+   * Are slash dates written day first (23/11)? Yes when at least two can only be day first and none can
+   * only be month first, or when a row counts up in the first number ("1/12 | 2/12 | 3/12").
+   */
+  function isDayFirst(lines) {
+    let dayOnly = 0, monthOnly = 0, countsUp = false;
+    for (const l of lines) {
+      const pairs = [...l.text.matchAll(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(?:\d{4}|\d{2}))?(?![\d/])/g)].map((m) => [+m[1], +m[2]]);
+      for (const [a, b] of pairs) {
+        if (a > 12 && a <= 31 && b >= 1 && b <= 12) dayOnly++;
+        if (b > 12 && b <= 31 && a >= 1 && a <= 12) monthOnly++;
+      }
+      if (pairs.length >= 3 && pairs.every(([a, b], i) => !i || (b === pairs[0][1] && a === pairs[i - 1][0] + 1))) countsUp = true;
+    }
+    return monthOnly === 0 && (dayOnly >= 2 || countsUp);
+  }
 
   const iso = (y, m, d) => y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
 
@@ -243,20 +271,21 @@ enum ParserScript {
   }
 
   /** All dates on a line, each with the word range and x-extent it covers. */
-  function findDates(line, ref) {
+  function findDates(line, ref, dayFirst) {
     const found = [];
-    for (const p of DATE_PATTERNS) {
+    for (const p of datePatterns(dayFirst)) {
       p.re.lastIndex = 0;
       let m;
       while ((m = p.re.exec(line.text))) {
-        const [month, day] = p.md(m);
+        const [month, day, written] = p.md(m);
         if (!(month >= 1 && month <= 12 && day >= 1 && day <= 31)) continue;
         const a = m.index, b = m.index + m[0].length - 1;
         if (found.some((f) => a <= f.b && b >= f.a)) continue;
         const wi0 = line.charWord[a], wi1 = line.charWord[b];
         const ws = line.words.slice(wi0, wi1 + 1);
         if (!wordsTouch(ws)) { p.re.lastIndex = m.index + 1; continue; }   // retry from the next character
-        const year = pickYear(month, day, ref);
+        if (written && Math.abs(written - ref.getFullYear()) > 2) continue;
+        const year = written || pickYear(month, day, ref);
         if (!isRealDate(year, month, day)) continue;
         const x0 = Math.min(...ws.map((w) => w.x0)), x1 = Math.max(...ws.map((w) => w.x1));
         found.push({ date: iso(year, month, day), a, b, wi0, wi1, x0, x1, xc: (x0 + x1) / 2 });
@@ -323,7 +352,7 @@ enum ParserScript {
   // ------------------------------------------------------------------ legend (shift codes)
   /** Lines like "A  07:00 – 15:00" or "X  Day off" define what single-letter cells mean. */
   function findLegend(lines) {
-    const codes = {};
+    const codes = {}, used = [];
     let shiftCodes = 0;
     for (const l of lines) {
       for (let i = 0; i < Math.min(3, l.words.length - 1); i++) {
@@ -335,44 +364,120 @@ enum ParserScript {
         const r = parseShift(joinWords(l.words.slice(i + 1)));
         if (r.kind === 'shift' || r.kind === 'off') {
           codes[tok] = r;
+          used.push(l);
           if (r.kind === 'shift') shiftCodes++;
         }
         break;
       }
     }
-    return shiftCodes ? codes : null;
+    if (!shiftCodes) return null;
+    Object.defineProperty(codes, 'lines', { value: used });   // not a code: these lines are not part of the table
+    return codes;
   }
 
   // ------------------------------------------------------------------ weekday-only headers
   const DAY_INDEX = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, '일': 0, '월': 1, '화': 2, '수': 3, '목': 4, '금': 5, '토': 6 };
-  const DAY_TOKEN = /^(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?$|^([월화수목금토일])(요일)?$/i;
+  // "Mon", "Mon30", "30(월)"
+  const DAY_TOKEN = /^(\d{1,2})?\(?(?:(sun|mon|tue|wed|thu|fri|sat)[a-z]*|([월화수목금토일])(?:요일)?)\)?\.?(\d{1,2})?$/i;
+  const DAY_NUMBER = /^\(?([1-9]|[12]\d|3[01])(?:st|nd|rd|th|일)?\)?$/i;
+  const DAY_MS = 24 * 3600 * 1000;
 
   /**
-   * A header row of weekday names with no dates. The first column is dated as the most recent
-   * such weekday on or before `weekOf`; the rest follow in order. The user must confirm the week.
+   * A header row of weekday names with no full dates. Where the week comes from, best first:
+   *   1. the week the user chose (`chosen`)
+   *   2. day numbers beside, above or under the weekdays ("Mon 30 | Tue 1")
+   *   3. a week written above the table ("Week of Nov 30", "Nov 30 - Dec 6")
+   *   4. a guess: next week, because schedules are usually posted for the week ahead
+   * `certain` is true for 2 and 3. Otherwise the user must confirm the week.
    */
-  function findWeekdayHeader(lines, weekOf) {
+  function findWeekdayHeader(lines, dated, ref, chosen) {
     let best = null;
     for (const line of lines) {
       const days = [];
-      for (const w of line.words) {
+      line.words.forEach((w, i) => {
         const m = DAY_TOKEN.exec(w.text.replace(NOISE, ''));
-        if (m) days.push({ wd: DAY_INDEX[(m[1] || m[2]).slice(0, 3).toLowerCase()], xc: xc(w) });
-      }
+        if (!m) return;
+        const day = { wd: DAY_INDEX[(m[2] || m[3]).slice(0, 3).toLowerCase()], xc: xc(w), n: +(m[1] || m[4]) || null };
+        if (!day.n) {
+          const near = [line.words[i + 1], line.words[i - 1]].find((x, k) => x && DAY_NUMBER.test(x.text.replace(NOISE, ''))
+            && wordsTouch(k ? [x, w] : [w, x]));
+          if (near) { day.n = +DAY_NUMBER.exec(near.text.replace(NOISE, ''))[1]; day.xc = (day.xc + xc(near)) / 2; }
+        }
+        days.push(day);
+      });
       if (days.length >= 3 && (!best || days.length > best.days.length)) best = { line, days };
     }
     if (!best) return null;
-    const base = typeof weekOf === 'string' ? new Date(+weekOf.slice(0, 4), +weekOf.slice(5, 7) - 1, +weekOf.slice(8, 10)) : new Date(weekOf);
-    base.setHours(12, 0, 0, 0);
-    base.setDate(base.getDate() - ((base.getDay() - best.days[0].wd + 7) % 7));
+    const { line, days } = best;
+    const h = median(line.words.map((w) => w.y1 - w.y0)) || 10;
     let offset = 0;
-    const dates = best.days.map((d, i) => {
-      if (i) offset += (d.wd - best.days[i - 1].wd + 7) % 7 || 7;
-      const dt = new Date(base);
-      dt.setDate(base.getDate() + offset);
+    days.forEach((d, i) => { if (i) offset += (d.wd - days[i - 1].wd + 7) % 7 || 7; d.offset = offset; });
+
+    // day numbers on their own line, just above or under the weekdays
+    let numberLine = null;
+    if (!days.some((d) => d.n)) {
+      for (const l of lines) {
+        if (l === line || Math.abs(l.yc - line.yc) > h * 3) continue;
+        const nums = days.map((d) => {
+          const w = l.words.find((x) => Math.abs(xc(x) - d.xc) < h * 2 && DAY_NUMBER.test(x.text.replace(NOISE, '')));
+          return w ? +DAY_NUMBER.exec(w.text.replace(NOISE, ''))[1] : null;
+        });
+        if (weekFromNumbers(days, nums, ref)) { days.forEach((d, i) => { d.n = nums[i]; }); numberLine = l; break; }
+      }
+    }
+
+    const numbered = weekFromNumbers(days, days.map((d) => d.n), ref);
+    const title = weekFromTitle(dated.filter((x) => x.line.yc < line.yc));
+    let start = new Date(ref.getTime() + 7 * DAY_MS), certain = false;
+    if (chosen) start = typeof chosen === 'string' ? isoDate(chosen) : new Date(chosen);
+    else if (numbered) ({ start, certain } = numbered);
+    else if (title) { start = isoDate(title); certain = true; }
+    // the first column is the most recent such weekday on or before `start`
+    start.setHours(12, 0, 0, 0);
+    start.setDate(start.getDate() - ((start.getDay() - days[0].wd + 7) % 7));
+    const dates = days.map((d) => {
+      const dt = new Date(start);
+      dt.setDate(start.getDate() + d.offset);
       return { date: iso(dt.getFullYear(), dt.getMonth() + 1, dt.getDate()), xc: d.xc };
     });
-    return { line: best.line, dates };
+    return { line, dates, certain, numberLine };
+  }
+
+  const isoDate = (t) => new Date(+t.slice(0, 4), +t.slice(5, 7) - 1, +t.slice(8, 10));
+
+  /** The week whose weekdays carry these day numbers, closest to `ref`. Null if they don't fit any. */
+  function weekFromNumbers(days, nums, ref) {
+    const seen = nums.filter(Boolean).length;
+    if (seen < Math.max(2, Math.ceil(days.length * 0.6))) return null;
+    const allowedMisses = seen >= 5 ? 1 : 0;   // one misread number is fine on a full week
+    const fits = [];
+    for (let k = -60; k <= 120; k++) {
+      const start = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() + k, 12);
+      if (start.getDay() !== days[0].wd) continue;
+      const misses = days.filter((d, i) => nums[i]
+        && new Date(start.getFullYear(), start.getMonth(), start.getDate() + d.offset).getDate() !== nums[i]).length;
+      if (misses <= allowedMisses) fits.push({ start, gap: Math.abs(k) });
+    }
+    if (!fits.length) return null;
+    fits.sort((p, q) => p.gap - q.gap);
+    // February and March can have the same numbers on the same weekdays: then it is still a guess
+    return { start: fits[0].start, certain: !(fits[1] && fits[1].gap <= 35) };
+  }
+
+  /** A week named above the table: "Week of Nov 30", "Nov 30 - Dec 6", "Nov 30 - 6". Not "Printed Nov 18". */
+  function weekFromTitle(dated) {
+    for (const { line, dates } of dated) {
+      for (let i = 0; i < dates.length; i++) {
+        const before = line.text.slice(i ? dates[i - 1].b + 1 : 0, dates[i].a);
+        const after = line.text.slice(dates[i].b + 1, dates[i + 1] ? dates[i + 1].a : undefined);
+        if (/print|post|updat|creat|generat|issued|출력|작성|게시|수정/i.test(before)) continue;
+        const named = /\b(week|wk|period|from|start(s|ing)?|beginning|commencing|ending|schedule|rota|roster)\b|\bw\/|주간|주차|근무표|스케줄/i.test(before);
+        const dash = /^(,?\s*20\d{2})?\s*([-–—~]|to\b)\s*/i.exec(after);
+        const isRange = dash && (dates[i + 1] ? dash[0].length === after.length : /^\d{1,2}(?!\d|:)/.test(after.slice(dash[0].length)));
+        if (named || isRange) return dates[i].date;
+      }
+    }
+    return null;
   }
 
   // ------------------------------------------------------------------ layouts
@@ -392,8 +497,11 @@ enum ParserScript {
     const second = sorted[1];
     // Below CONFIDENT_SCORE the label only looks like the user's name ("Jamie Parks" for "Jamie Park"
     // scores 0.90): it might be a coworker, so the user must confirm it.
-    const ambiguous = best.score < CONFIDENT_SCORE
-      || (!!second && second.score >= NAME_THRESHOLD && best.score - second.score < 0.1);
+    // A label spelled exactly like the user's name is theirs, even next to a "Jamie Parks". Asking again
+    // after they picked it would never end.
+    const exact = best.score > 0.999 && !(second && second.score > 0.999);
+    const ambiguous = !exact && (best.score < CONFIDENT_SCORE
+      || (!!second && second.score >= NAME_THRESHOLD && best.score - second.score < 0.1));
     return { match: best, ambiguous };
   }
 
@@ -409,28 +517,96 @@ enum ParserScript {
           });
         }
       } else if (r.kind === 'unknown') out.issues.push({ date: c.date, raw: r.raw });
+      for (const ws of c.loose || []) out.issues.push({ date: c.date, raw: joinWords(ws).replace(NOISE, '') });
     }
   }
 
-  function parseGrid(lines, header, dates, names, codes) {
+  /**
+   * A cell may take several lines: a split shift ("11-2" over "5-9"), a wrapped range ("9:00 AM -" over
+   * "5:00 PM"), or a position or hours total under the time. Only one of those lines carries the row's
+   * label, so the others are given to the row they sit closest to.
+   *
+   * A whole row whose label could not be read looks the same, only further away, and its shifts belong to
+   * someone else. So a line joins a row only when it is clearly closer than two rows are to each other.
+   * What doesn't join is `loose`: never used as a shift, but shown to the user as something to check.
+   * `conflicts(label, line)`: true when the line has a shift where the row says OFF, so it is another row.
+   */
+  function joinRowLines(lines, isLabelled, conflicts) {
+    const h = median(lines.flatMap((l) => l.words.map((w) => w.y1 - w.y0))) || 10;
+    const gaps = lines.slice(1).map((l, i) => ({ i, gap: l.yc - lines[i].yc }));
+    const labelled = lines.filter(isLabelled);
+    const pitch = Math.min(...labelled.slice(1).map((l, i) => l.yc - labelled[i].yc));
+    const limit = Math.min(pitch * 0.7, h * (labelled.length > 1 ? 2.2 : 1.6));
+    // lines spread evenly between two labels are as likely to be rows of their own: leave them loose
+    const even = new Set();
+    labelled.slice(1).forEach((l, i) => {
+      const from = lines.indexOf(labelled[i]), run = gaps.slice(from, lines.indexOf(l)).map((g) => g.gap);
+      if (run.length > 1 && Math.max(...run) < Math.min(...run) * 1.2) run.forEach((_, k) => even.add(from + k));
+    });
+    const group = lines.map((l) => ({ label: isLabelled(l) ? l : null }));
+    // closest lines first; on a (near) tie the line above wins, because labels usually sit at the top
+    const size = (g) => Math.round(g.gap / (h * 0.25));
+    for (const { i, gap } of gaps.filter((g) => g.gap <= limit && !even.has(g.i)).sort((p, q) => size(p) - size(q) || p.i - q.i)) {
+      const a = group[i], b = group[i + 1];
+      if (a === b || (a.label && b.label)) continue;
+      const merged = a.label ? a : b;
+      group.forEach((g, k) => { if (g === a || g === b) group[k] = merged; });
+    }
+    const rows = new Map(labelled.map((l) => [l, { lines: [], loose: [] }]));
+    let above = null;
+    lines.forEach((l, k) => {
+      if (isLabelled(l)) above = l;
+      const own = group[k].label;
+      if (own) rows.get(own)[l !== own && conflicts(own, l) ? 'loose' : 'lines'].push(l);
+      else if (above && (lines.slice(k).some(isLabelled) || l.yc - lines[k - 1].yc <= h * 2.2)) rows.get(above).loose.push(l);
+    });
+    return rows;
+  }
+
+  const HOURS_TOTAL = /^\(?\d{1,2}([.:]\d{1,2})?\)?\s*(h|hr|hrs|hours?|시간)?\.?$/i;
+  const BARE_TIME = /^\d{1,2}(:\d{2}\s?([ap]\.?m?\.?)?|\s?[ap]\.?m?\.?)$/i;
+
+  /** The words that matter in a cell. `parts` = its lines from top to bottom, `own` = the one beside the label. */
+  function cellText(parts, own, codes) {
+    const filled = parts.filter((p) => p.length);
+    const kind = (ws) => parseShift(joinWords(ws), codes).kind;
+    const digits = filled.filter((p) => /\d/.test(joinWords(p)));
+    if (filled.length === 1 && filled[0][0] === own[0]) return own;
+    const shifts = filled.filter((p) => kind(p) === 'shift');
+    if (shifts.length) return shifts.flat();
+    const off = own.length && kind(own) === 'off' ? own : filled.find((p) => kind(p) === 'off');
+    if (off) return off;
+    if (kind(digits.flat()) === 'shift') return digits.flat();
+    const times = digits.filter((p) => BARE_TIME.test(joinWords(p)));
+    if (times.length === 2) return [...times[0], Object.assign({}, times[0][0], { text: '-' }), ...times[1]];
+    const unread = digits.filter((p) => !HOURS_TOTAL.test(joinWords(p)));
+    return unread.length ? unread.flat() : own;
+  }
+
+  function parseGrid(lines, header, dates, names, codes, skip) {
     const cols = dates.slice().sort((a, b) => a.xc - b.xc);
     const centres = cols.map((c) => c.xc);
     const spacing = median(centres.slice(1).map((c, i) => c - centres[i])) || 60;
     const leftBound = centres[0] - spacing / 2;
+    const legend = (codes && codes.lines) || [];
+    const labelOf = (l) => cleanLabel(joinWords(l.words.filter((w) => xc(w) < leftBound)));
+    const wordsIn = (l, i) => l.words.filter((w) => xc(w) >= leftBound && nearestIndex(centres, xc(w), spacing * 0.6) === i);
+    const isLabelled = (l) => letters(labelOf(l)).length >= 2 && !/^(hrs?|hours?|시간)$/i.test(labelOf(l));
+    const body = lines.filter((l) => l.yc > header.yc && l !== skip && (isLabelled(l) || !legend.includes(l)));
+    const kindIn = (l, i) => parseShift(joinWords(wordsIn(l, i)), codes).kind;
+    const joined = joinRowLines(body, isLabelled,
+      (label, l) => cols.some((c, i) => kindIn(label, i) === 'off' && kindIn(l, i) === 'shift'));
     const rows = [];
-    for (const l of lines) {
-      if (l.yc <= header.yc) continue;
-      const label = cleanLabel(joinWords(l.words.filter((w) => xc(w) < leftBound)));
-      const cells = cols.map((c) => ({ date: c.date, words: [] }));
-      for (const w of l.words) {
-        if (xc(w) < leftBound) continue;
-        const i = nearestIndex(centres, xc(w), spacing * 0.6);
-        if (i >= 0) cells[i].words.push(w);
-      }
+    for (const l of body.filter(isLabelled)) {
+      const label = labelOf(l), { lines: own, loose } = joined.get(l);
+      const cells = cols.map((c, i) => ({
+        date: c.date,
+        words: cellText(own.map((x) => wordsIn(x, i)), wordsIn(l, i), codes),
+        loose: loose.map((x) => wordsIn(x, i)).filter((ws) => parseShift(joinWords(ws), codes).kind === 'shift'),
+      }));
       // a row counts as part of the table only if a cell reads as a shift or a day off:
       // a note under the table ("Jamie Park — call me pls") must not compete with the real row
       const filled = cells.filter((c) => ['shift', 'off'].includes(parseShift(joinWords(c.words), codes).kind)).length;
-      if (letters(label).length < 2) continue;
       rows.push({ label, score: scoreName(label, names), cells, filled, yc: l.yc });
     }
     // Keep a name even if none of its cells could be read (e.g. text on dark cells), as long as the row
@@ -456,10 +632,15 @@ enum ParserScript {
 
   function parseTransposed(lines, dateLines, names) {
     const first = dateLines[0];
+    const byLine = new Map(dateLines.map((dl) => [dl.line, dl]));
     const cellWords = (dl) => dl.line.words.filter((w, i) => i > dl.d.wi1);
     const h = median(dateLines.map((dl) => dl.line.words[0].y1 - dl.line.words[0].y0)) || 10;
     const centres = clusterColumns(dateLines.flatMap((dl) => cellWords(dl).map(xc)), h);
     const spacing = median(centres.slice(1).map((c, i) => c - centres[i])) || 80;
+    const inColumn = (ws, i) => ws.filter((w) => nearestIndex(centres, xc(w), spacing * 0.6) === i);
+    const kindIn = (ws, i) => parseShift(joinWords(inColumn(ws, i))).kind;
+    const joined = joinRowLines(lines.filter((l) => l.yc >= first.line.yc), (l) => byLine.has(l),
+      (label, l) => centres.some((c, i) => kindIn(cellWords(byLine.get(label)), i) === 'off' && kindIn(l.words, i) === 'shift'));
     const headerLines = lines.filter((l) => l.yc < first.line.yc).slice(-3);
     // Each line above the dates is a possible header (a screenshot may also show spreadsheet column
     // letters or a title there). Per column, keep the label that looks most like the user's name;
@@ -480,24 +661,32 @@ enum ParserScript {
     }
     return centres.map((c, i) => {
       const label = best[i].label;
-      const cells = dateLines.map((dl) => ({
-        date: dl.d.date,
-        words: cellWords(dl).filter((w) => nearestIndex(centres, xc(w), spacing * 0.6) === i),
-      }));
+      const cells = dateLines.map((dl) => {
+        const own = inColumn(cellWords(dl), i), { lines: all, loose } = joined.get(dl.line);
+        return {
+          date: dl.d.date,
+          words: cellText(all.map((l) => (l === dl.line ? own : inColumn(l.words, i))), own, null),
+          loose: loose.map((l) => inColumn(l.words, i)).filter((ws) => parseShift(joinWords(ws)).kind === 'shift'),
+        };
+      });
       return { label, score: scoreName(label, names), cells };
     }).filter((col) => letters(col.label).length >= 2);
   }
 
+  /** Returns the days that have a shift or a day off (a date in a news line is not a schedule day). */
   function parseList(lines, dateLines, out, hint24) {
+    const days = [];
     const isDateLine = new Set(dateLines.map((dl) => dl.line));
     for (const dl of dateLines) {
       const idx = lines.indexOf(dl.line);
       const sameLine = dl.line.words.filter((w, i) => i > dl.d.wi1);
       const tries = [sameLine];
       for (let k = idx + 1; k <= idx + 2 && k < lines.length && !isDateLine.has(lines[k]); k++) tries.push(lines[k].words);
+      if (tries.some((ws) => parseShift(joinWords(ws), null, hint24).kind === 'off')) days.push(dl.d.date);
       for (const ws of tries) {
         const found = parseShifts(joinWords(ws), null, hint24);
         if (found.length) {
+          days.push(dl.d.date);
           for (const r of found) {
             out.shifts.push({
               date: dl.d.date, start: r.start, end: r.end, overnight: r.overnight,
@@ -508,6 +697,7 @@ enum ParserScript {
         }
       }
     }
+    return days;
   }
 
   /**
@@ -515,7 +705,8 @@ enum ParserScript {
    * @param words OCR words [{text, conf, x0, y0, x1, y1}]
    * @param opts  {names: string[], refDate?: Date, weekOf?: 'YYYY-MM-DD' | Date}
    *              weekOf is only used when the schedule shows weekday names but no dates.
-   * @returns {layout, shifts, issues, match, ambiguous, candidates, needsName, datesAssumed}
+   * @returns {layout, shifts, issues, match, ambiguous, candidates, needsName, datesAssumed, firstDate, lastDate}
+   *              firstDate..lastDate = the days this schedule is about, also the ones without a shift.
    */
   function extractShifts(words, opts) {
     const names = (opts.names || []).filter((n) => n && n.trim());
@@ -523,7 +714,14 @@ enum ParserScript {
     const { lines } = groupLines(words);
     const out = { layout: 'none', shifts: [], issues: [], match: null, ambiguous: false, candidates: [], needsName: false, datesAssumed: false };
 
-    const dated = lines.map((line) => ({ line, dates: findDates(line, ref) })).filter((x) => x.dates.length);
+    /** Remember which days the schedule covers. */
+    const cover = (days) => {
+      const sorted = [...days].sort();
+      if (sorted.length) Object.assign(out, { firstDate: sorted[0], lastDate: sorted[sorted.length - 1] });
+    };
+
+    const dayFirst = isDayFirst(lines);
+    const dated = lines.map((line) => ({ line, dates: findDates(line, ref, dayFirst) })).filter((x) => x.dates.length);
 
     const useSeries = (series) => {
       out.candidates = series.map((s) => ({ label: s.label, score: +s.score.toFixed(2) })).sort((a, b) => b.score - a.score);
@@ -538,19 +736,21 @@ enum ParserScript {
     // header row: every header reads the rows below it, up to the next header.
     let headers = dated.filter((x) => x.dates.length >= 3).map((x) => ({ line: x.line, dates: x.dates }));
     if (!headers.length) {
-      // no dates in the header? try weekday names (SUN MON TUE ...) and date them from the chosen week
-      // with no week chosen yet, assume NEXT week: schedules are usually posted for the week ahead
-      // (the app asks the user to confirm the dates either way)
-      const wk = findWeekdayHeader(lines, opts.weekOf || new Date(ref.getTime() + 7 * 24 * 3600 * 1000));
-      if (wk) { headers = [wk]; out.datesAssumed = true; out.weekStart = wk.dates[0].date; }
+      // no dates in the header? try weekday names (SUN MON TUE ...)
+      const wk = findWeekdayHeader(lines, dated, ref, opts.weekOf);
+      if (wk) {
+        headers = [wk];
+        if (!wk.certain) { out.datesAssumed = true; out.weekStart = wk.dates[0].date; }
+      }
     }
     if (headers.length) {
       out.layout = 'grid';
       const codes = findLegend(lines);
       const rows = mergeRows(headers.flatMap((h, i) => {
         const nextY = i + 1 < headers.length ? headers[i + 1].line.yc : Infinity;
-        return parseGrid(lines.filter((l) => l.yc < nextY), h.line, h.dates, names, codes);
+        return parseGrid(lines.filter((l) => l.yc < nextY), h.line, h.dates, names, codes, h.numberLine);
       }));
+      cover(headers.flatMap((h) => h.dates.map((d) => d.date)));
       const match = useSeries(rows);
       if (match) cellsToShifts(match.cells, codes, out, uses24h(rows.flatMap((r) => r.cells)));
       return finish(out);
@@ -571,7 +771,8 @@ enum ParserScript {
     const multi = multiRows >= Math.max(2, Math.ceil(dateLines.length / 2));
     if (multi) {
       out.layout = 'transposed';
-      const cols = parseTransposed(lines, dateLines, names);
+      const cols = mergeRows(parseTransposed(lines, dateLines, names));
+      cover(dateLines.map((dl) => dl.d.date));
       const match = useSeries(cols);
       if (match) cellsToShifts(match.cells, null, out, uses24h(cols.flatMap((c) => c.cells)));
       return finish(out);
@@ -579,7 +780,7 @@ enum ParserScript {
 
     out.layout = 'list';
     const first = lines.indexOf(dateLines[0].line), last = lines.indexOf(dateLines[dateLines.length - 1].line);
-    parseList(lines, dateLines, out, uses24h(lines.slice(first, last + 3).map((l) => ({ words: l.words }))));
+    cover(parseList(lines, dateLines, out, uses24h(lines.slice(first, last + 3).map((l) => ({ words: l.words })))));
     return finish(out);
   }
 

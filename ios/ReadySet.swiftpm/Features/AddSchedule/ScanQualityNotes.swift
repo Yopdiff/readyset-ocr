@@ -14,6 +14,9 @@ struct ScanQualityNotes: View {
         return min(width, height) < Self.minimumShortSide
     }
     
+    /// 못 읽은 날 수 (한 날에 두 칸을 못 읽었어도 하루)
+    private var unreadableDays: Int { Set(result.unreadableCells.map(\.date)).count }
+    
     /// "Tue, Nov 25 (“6g”)"
     private var unreadableText: String {
         result.unreadableCells
@@ -26,7 +29,7 @@ struct ScanQualityNotes: View {
     }
     
     var body: some View {
-        let count = result.unreadableCells.count
+        let count = unreadableDays
         
         if isLowResolution || count > 0 {
             VStack(alignment: .leading, spacing: 8) {

@@ -29,6 +29,8 @@ struct ParserOutput: Decodable {
     let needsName: Bool
     let datesAssumed: Bool
     let weekStart: String?
+    let firstDate: String?        // 근무표의 첫날과 마지막 날 (근무가 없는 날도 포함)
+    let lastDate: String?
 }
 
 // MARK: - parser.js 실행기 (JavaScriptCore)
@@ -143,6 +145,9 @@ extension ParserOutput {
             weekStart: weekStart.flatMap(day),
             unreadableCells: issues.compactMap { issue in
                 day(issue.date).map { UnreadableCell(date: $0, rawText: issue.raw) }
+            },
+            coveredDays: firstDate.flatMap(day).flatMap { first in
+                lastDate.flatMap(day).map { CalendarMath.days(from: first, through: $0, calendar: calendar) }
             }
         )
     }
