@@ -63,6 +63,7 @@ final class ParserTests: XCTestCase {
     }
     
     /// A Monday to Sunday schedule on a phone whose weeks start on Sunday must not touch the weeks around it
+    @MainActor
     func testReplacingAMondayToSundayScheduleLeavesTheNextWeekAlone() throws {
         let dates = (23...29).map { "11/\($0)/2026" }
         let words = row(0, "Name", dates) + row(30, "Jamie Park", ["9-5", "OFF", "OFF", "OFF", "OFF", "OFF", "10-6"])
