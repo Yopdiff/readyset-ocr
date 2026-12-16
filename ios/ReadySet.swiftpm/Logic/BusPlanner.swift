@@ -233,11 +233,19 @@ extension BusTimetable {
         direction.stops.compactMap(stop).filter { !exitStops(in: direction, after: $0.id).isEmpty }
     }
     
+    /// 이 방향의 정류장을 이 방향 순서대로 도는 버스인지 (순환 노선은 처음으로 돌아오는 구간이 있어서, 앞으로 가는 구간이 더 많으면 돼요)
+    private func runs(_ pattern: Pattern, in direction: Direction) -> Bool {
+        let order = Dictionary(direction.stops.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let places = pattern.stops.compactMap { order[$0] }
+        guard places.count == pattern.stops.count else { return false }
+        let forward = zip(places, places.dropFirst()).filter { $0 < $1 }.count
+        return forward * 2 > places.count - 1
+    }
+    
     /// 여기서 타면 내릴 수 있는 정류장. 순환 노선은 두 방향이 같은 정류장을 써서, 이 방향으로 다니는 버스만 봐요
     func exitStops(in direction: Direction, after stopID: String) -> [BusStop] {
         var reachable = Set<String>()
-        let ownStops = Set(direction.stops)
-        for pattern in patterns where ownStops.isSuperset(of: pattern.stops) {
+        for pattern in patterns where runs(pattern, in: direction) {
             let ids = pattern.stops.map { stops.indices.contains($0) ? stops[$0].first : nil }
             guard let on = ids.indices.first(where: { ids[$0] == stopID && !pattern.noPickup.contains($0) }) else { continue }
             reachable.formUnion(ids[(on + 1)...].compactMap { $0 })
