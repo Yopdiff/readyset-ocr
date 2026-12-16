@@ -30,6 +30,7 @@ struct ReviewScheduleView: View {
     @State private var isShowingNewWorkplace = false
     @State private var isEditingWorkplace = false
     @State private var isShowingWeekPicker = false
+    @State private var isWeekConfirmed = false         // 짐작한 주가 맞다고 확인했는지
     @State private var isConfirmingReplace = false     // 이미 저장된 이번 주 근무를 바꿀지 확인
     
     @Environment(\.dismiss) private var dismiss
@@ -78,15 +79,11 @@ struct ReviewScheduleView: View {
         )
     }
     
-    private var scheduleRange: DateInterval? {
-        let starts = result.shifts.map(\.start)
-        guard let first = starts.min() ?? result.weekStart else { return nil }
-        let last = starts.max() ?? first
-        return DateInterval(
-            start: CalendarMath.week(containing: first).start,
-            end: CalendarMath.week(containing: last).end
-        )
-    }
+    /// 이 근무표가 다루는 날들 (화면에 보여 주고, 저장된 근무를 바꿀 때도 이 날들만)
+    private var scheduleRange: DateInterval? { result.days() }
+    
+    /// 근무표에 날짜가 없어서 다음 주라고 짐작했고, 사용자가 아직 확인하지 않았는지
+    private var needsWeekConfirmation: Bool { result.datesAssumed && !isWeekConfirmed }
     
     /// 진짜 이름 (OCR 표기가 직장의 Employee name과 다르지만 비슷할 때만). 예: "Jiwoa" → "Jiwoo"
     private var preferredName: String? {
@@ -109,6 +106,8 @@ struct ReviewScheduleView: View {
         // 이름이 비슷하기만 하면(동료일 수도 있음) 확인 전에는 저장 불가: 남의 근무로 알람이 맞춰지면 안 돼요
         if result.matchedName != nil, result.isNameAmbiguous { return "Confirm your name above to continue." }
         if result.shifts.isEmpty { return "Add at least one shift." }
+        // 주를 짐작했으면 확인 전에는 저장 불가: 틀리면 알람이 전부 다른 주에 맞춰져요
+        if needsWeekConfirmation { return "Confirm the schedule week to continue." }
         if openCloseCount > 0 {
             return "Set a closing time for shifts marked “Close”."
         }
@@ -216,6 +215,14 @@ struct ReviewScheduleView: View {
                         isShowingWeekPicker = true
                     }
                     .padding(.top, 8)
+                    
+                    if needsWeekConfirmation {
+                        GuessedWeekNote(
+                            onConfirm: { isWeekConfirmed = true },
+                            onChange: { isShowingWeekPicker = true }
+                        )
+                        .padding(.top, 8)
+                    }
                 }
                 
                 // 4. Extracted shifts (이름을 고르기 전에는 숨김)
@@ -566,29 +573,19 @@ struct ReviewScheduleView: View {
     }
     
     private func moveSchedule(toWeekContaining date: Date) {
-        guard let range = scheduleRange else { return }
-        let calendar = Calendar.current
-        let newWeekStart = CalendarMath.week(containing: date).start
-        let dayOffset = calendar.dateComponents([.day], from: range.start, to: newWeekStart).day ?? 0
-        guard dayOffset != 0 else { return }
-        
-        for index in result.shifts.indices {
-            let shift = result.shifts[index]
-            result.shifts[index].start = calendar.date(byAdding: .day, value: dayOffset, to: shift.start) ?? shift.start
-            if let end = shift.end {
-                result.shifts[index].end = calendar.date(byAdding: .day, value: dayOffset, to: end) ?? end
-            }
+        guard result.move(toWeekContaining: date) else {
+            isWeekConfirmed = true      // 같은 주를 골라 Save를 눌렀으면 그 주가 맞다는 뜻
+            return
         }
-        if let weekStart = result.weekStart {
-            result.weekStart = calendar.date(byAdding: .day, value: dayOffset, to: weekStart)
-        }
+        // 이름이나 직장을 바꿔 다시 찾으면 처음 짐작한 주로 돌아가요 → 그때는 다시 물어봐야 해요
         result.datesAssumed = false
+        isWeekConfirmed = false
         hasEdits = true
     }
     
     // MARK: - 저장
     
-    /// 이 근무표의 주에 이미 저장된, 같은 직장 근무들
+    /// 이 근무표의 날들에 이미 저장된, 같은 직장 근무들
     private var savedShiftsInRange: [Shift] {
         guard let workplace = selectedWorkplace, let range = scheduleRange else { return [] }
         return store.savedShifts(of: workplace.id, startingIn: range)

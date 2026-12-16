@@ -111,6 +111,36 @@ struct ScheduleWeekField: View {
     }
 }
 
+// MARK: - 날짜를 짐작했을 때 확인
+/// 근무표에 요일만 있으면 다음 주라고 짐작해요. 맞는지 꼭 확인받아요
+struct GuessedWeekNote: View {
+    let onConfirm: () -> Void
+    let onChange: () -> Void
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ReviewNote(text: "This schedule doesn't show dates, so we guessed next week. Is that right?")
+            HStack(spacing: 8) {
+                button("Yes, that's right", isHighlighted: true, action: onConfirm)
+                button("Change week", action: onChange)
+            }
+        }
+    }
+    
+    private func button(_ title: String, isHighlighted: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(AppFont.montserrat(13, .medium, relativeTo: .subheadline))
+                .foregroundStyle(isHighlighted ? AppColor.background : AppColor.primary)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(isHighlighted ? AppColor.primary : AppColor.background,
+                            in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(AppColor.muted, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // MARK: - Schedule Week 선택 창
 struct ScheduleWeekSheet: View {
     let onSave: (Date) -> Void

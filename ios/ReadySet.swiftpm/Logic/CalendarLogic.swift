@@ -50,6 +50,22 @@ enum CalendarMath {
         calendar.dateInterval(of: .weekOfYear, for: date)
         ?? DateInterval(start: date, duration: 7 * 24 * 60 * 60)
     }
+    
+    /// 첫날 0시 ~ 마지막 날의 다음 날 0시
+    static func days(from first: Date, through last: Date, calendar: Calendar = .current) -> DateInterval {
+        let start = calendar.startOfDay(for: first)
+        let lastDay = calendar.startOfDay(for: max(first, last))
+        return DateInterval(start: start, end: calendar.date(byAdding: .day, value: 1, to: lastDay) ?? lastDay)
+    }
+    
+    /// 이 날들의 첫 주가 date가 있는 주가 되려면 며칠을 옮겨야 하는지 (7의 배수).
+    /// 한 주 이상이면 근무표의 첫 요일부터 한 주로 봐요 (월~일 근무표면 일요일은 그 주의 마지막 날)
+    static func weekOffset(from days: DateInterval, toWeekContaining date: Date, calendar: Calendar = .current) -> Int {
+        func count(_ a: Date, _ b: Date) -> Int { calendar.dateComponents([.day], from: a, to: b).day ?? 0 }
+        let firstWeek = count(days.start, days.end) >= 7 ? days.start : week(containing: days.start, calendar: calendar).start
+        let distance = count(calendar.startOfDay(for: firstWeek), calendar.startOfDay(for: date))
+        return Int((Double(distance) / 7).rounded(.down)) * 7
+    }
 }
 
 extension CalendarMath {
