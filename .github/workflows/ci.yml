@@ -26,6 +26,8 @@ jobs:
       # no npm install: the tests use cached OCR output and Node's own test runner
       - run: npm test
         working-directory: web
+      - name: Transit timetable builder
+        run: python3 -m unittest discover tools/transit
 
   ios:
     name: iPhone app tests and build

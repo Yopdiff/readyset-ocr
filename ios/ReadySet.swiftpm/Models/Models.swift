@@ -16,6 +16,7 @@ struct Workplace: Identifiable, Hashable {
     var wages: [WageRate]         // 시급 기록 (적용 시작일 순서와 상관없이 저장). 비어 있으면 시급 없음
     var breakRule: BreakRule      // 휴게 규칙
     var location: PlaceLocation?  // 직장 위치 (교통용). 모르면 nil
+    var commute: Commute          // 이 직장만의 기상 시간, 출퇴근 버스
     
     init(
         id: UUID = UUID(),
@@ -26,7 +27,8 @@ struct Workplace: Identifiable, Hashable {
         closingMinutes: Int? = nil,
         wages: [WageRate] = [],
         breakRule: BreakRule = BreakRule(),
-        location: PlaceLocation? = nil
+        location: PlaceLocation? = nil,
+        commute: Commute = Commute()
     ) {
         self.id = id
         self.name = name
@@ -37,6 +39,7 @@ struct Workplace: Identifiable, Hashable {
         self.wages = wages
         self.breakRule = breakRule
         self.location = location
+        self.commute = commute
     }
 }
 

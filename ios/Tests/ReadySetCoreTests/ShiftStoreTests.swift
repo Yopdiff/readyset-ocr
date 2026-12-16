@@ -50,7 +50,10 @@ final class ShiftStoreTests: XCTestCase {
         let first = try openStore()
         let place = first.addWorkplace(name: "Café A", nameOnSchedule: "Jamie")
         first.addAlias("J. Park", to: place.id)
-        var saved = shift(at(2027, 3, 1, 22), at: place)
+        var latest = first.workplaces[0]
+        latest.commute = Commute(wakeUp: WakeUpPlan(getReadyMinutes: 50, travelMinutes: 25), toWork: .sample)
+        first.updateWorkplace(latest)
+        var saved = shift(at(2027, 3, 1, 22), at: latest)
         saved.wakeUpAlarmOff = true
         first.addShifts([saved])
         first.alarmSettings.wakeUpMinutesBefore = 45
@@ -61,6 +64,8 @@ final class ShiftStoreTests: XCTestCase {
         XCTAssertEqual(second.shifts.first?.start, saved.start)
         XCTAssertEqual(second.shifts.first?.wakeUpAlarmOff, true)
         XCTAssertEqual(second.workplaces.first?.aliases, ["J. Park"])
+        XCTAssertEqual(second.workplaces.first?.commute, latest.commute)
+        XCTAssertEqual(second.shifts.first?.workplace.commute, latest.commute)
         XCTAssertEqual(second.alarmSettings.wakeUpMinutesBefore, 45)
         await second.waitForSync()
     }

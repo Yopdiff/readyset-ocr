@@ -1,0 +1,44 @@
+# Turns the city's public bus timetable into small files the app can read, once a day.
+# The result goes to the `transit-data` branch (one commit, replaced each time). Don't delete it:
+# the app downloads https://raw.githubusercontent.com/Yopdiff/readyset-ocr/transit-data/calgary/...
+# If the city's file is missing, expired or looks wrong, nothing is published and the last good one stays.
+name: Transit timetables
+
+on:
+  schedule:
+    - cron: "17 10 * * *"      # 3:17 AM in Calgary (4:17 in summer)
+  workflow_dispatch:
+  push:
+    paths:
+      - tools/transit/**
+      - .github/workflows/transit-timetables.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: transit-timetables
+
+jobs:
+  publish:
+    name: Publish timetables
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover tools/transit
+      - name: Build
+        run: |
+          python3 tools/transit/build_timetables.py "$RUNNER_TEMP/data" | tee "$RUNNER_TEMP/summary.txt"
+          COUNT=$(ls "$RUNNER_TEMP/data/calgary" | wc -l)
+          [ "$COUNT" -ge 100 ] || { echo "::error::Only $COUNT files, not publishing"; exit 1; }
+          echo "::notice title=Timetables::$(cat "$RUNNER_TEMP/summary.txt")"
+      - name: Publish
+        run: |
+          cp tools/transit/DATA_README.md "$RUNNER_TEMP/data/README.md"
+          cd "$RUNNER_TEMP/data"
+          git init -q -b transit-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add . && git commit -q -m "Transit timetables"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" transit-data

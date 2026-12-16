@@ -114,7 +114,7 @@ struct NextShiftCard: View {
                     detail: shift.wakeUpAlarmOff
                     ? "Wake-up alarm · Off for this shift"
                     : WakeAlarmPlanner.isWithinScheduleWindow(wakeUp, now: now)
-                    ? "Wake-up alarm · \(TextFormat.longDuration(minutes: settings.wakeUpMinutesBefore)) before"
+                    ? "Wake-up alarm · \(TextFormat.longDuration(minutes: AlarmCalculator.wakeUpMinutes(for: shift.workplace, settings: settings))) before"
                     : "Wake-up alarm · \(WakeAlarmPlanner.laterNote)",
                     isOn: Binding(
                         get: { !shift.wakeUpAlarmOff },
