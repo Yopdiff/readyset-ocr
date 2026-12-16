@@ -102,9 +102,10 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(names, [["100", "200", "300"], ["301", "201", "101"]])
         self.assertEqual([d["name"] for d in self.route["directions"]], ["Downtown", "Suburb"])
 
-    def test_an_expired_feed_is_never_published(self):
-        with self.assertRaises(SystemExit):
-            build(feed(), CITY, dt.date(2027, 2, 1))
+    def test_a_feed_that_does_not_cover_today_is_never_published(self):
+        for today in (dt.date(2027, 2, 1), dt.date(2026, 11, 20)):      # ended, not started
+            with self.assertRaises(SystemExit):
+                build(feed(), CITY, today)
 
     def test_swift_tests_read_the_current_format(self):
         self.assertEqual(FIXTURE.read_text(encoding="utf-8"), fixture_text(), "run this file with --update")

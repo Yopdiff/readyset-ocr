@@ -96,6 +96,17 @@ final class BusPlannerTests: XCTestCase {
         XCTAssertEqual(table.exitStops(in: direction, after: "200").map(\.id), ["300"])
     }
     
+    func testExitsStayInTheChosenDirectionWhenBothWaysShareStops() {
+        let loop = BusTimetable(
+            version: 1, route: "L", name: "Loop", train: false, timezone: "America/Edmonton", built: "2026-12-14",
+            stops: [["1", "A"], ["2", "B"], ["3", "C"], ["4", "Downtown"]],
+            directions: [.init(name: "Downtown", stops: [0, 1, 2, 3]), .init(name: "Suburb", stops: [2, 1, 0])],
+            patterns: [.init(stops: [0, 1, 2, 3], noPickup: []), .init(stops: [2, 1, 0], noPickup: [])],
+            profiles: [], days: [], dates: [:])
+        XCTAssertEqual(loop.exitStops(in: loop.directions[0], after: "2").map(\.id), ["3", "4"])
+        XCTAssertEqual(loop.exitStops(in: loop.directions[1], after: "2").map(\.id), ["1"])
+    }
+
     func testClockChangeDoesNotMoveTheBus() throws {
         XCTAssertEqual(try table().time(8 * 60, on: on(3, 14, 5, year: 2027)), on(3, 14, 8, year: 2027))
     }
@@ -120,6 +131,9 @@ final class BusPlannerTests: XCTestCase {
     func testHomeBusFollowsTheShiftInProgress() {
         let current = shift(at(2026, 12, 14, 9)), later = shift(at(2026, 12, 15, 9))
         XCTAssertEqual(BusPlanner.homeShift(in: [later, current], now: at(2026, 12, 14, 12))?.id, current.id)
-        XCTAssertEqual(BusPlanner.homeShift(in: [later, current], now: at(2026, 12, 14, 18))?.id, later.id)
+        XCTAssertEqual(BusPlanner.homeShift(in: [later, current], now: at(2026, 12, 14, 17, 1))?.id, current.id,
+                       "right after work is when the bus home matters most")
+        XCTAssertEqual(BusPlanner.homeShift(in: [later, current], now: at(2026, 12, 14, 19))?.id, later.id)
+        XCTAssertNil(BusPlanner.homeShift(in: [current], now: at(2026, 12, 14, 19)))
     }
 }

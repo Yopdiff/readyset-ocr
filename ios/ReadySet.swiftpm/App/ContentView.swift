@@ -185,6 +185,6 @@ private struct TransitUpdates: ViewModifier {
     }
 
     private func refresh() {
-        transit.refreshIfNeeded(workplaces: store.workplaces)
+        transit.refreshIfNeeded(workplaces: store.workplaces, shifts: store.shifts)
     }
 }

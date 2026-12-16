@@ -143,9 +143,12 @@ enum BusPlanner {
         return minutes.max()
     }
 
-    /// 퇴근 버스를 보여 줄 근무: 지금 일하는 중이면 그 근무, 아니면 다음 근무
+    /// 퇴근 버스를 보여 줄 근무: 지금 일하는 중이면 그 근무, 방금 끝났으면 그 근무, 아니면 다음 근무
     static func homeShift(in shifts: [Shift], now: Date) -> Shift? {
-        shifts.filter { $0.end > now }.min { $0.start < $1.start }
+        if let current = shifts.filter({ $0.start <= now && now < $0.end }).max(by: { $0.end < $1.end }) { return current }
+        // 퇴근 직후가 버스 시간이 가장 필요할 때예요
+        let justEnded = shifts.filter { $0.end <= now && now < $0.end.addingTimeInterval(longestWait) }
+        return justEnded.max { $0.end < $1.end } ?? shifts.filter { $0.start > now }.min { $0.start < $1.start }
     }
 }
 
@@ -230,10 +233,11 @@ extension BusTimetable {
         direction.stops.compactMap(stop).filter { !exitStops(in: direction, after: $0.id).isEmpty }
     }
     
-    /// 여기서 타면 내릴 수 있는 정류장
+    /// 여기서 타면 내릴 수 있는 정류장. 순환 노선은 두 방향이 같은 정류장을 써서, 이 방향으로 다니는 버스만 봐요
     func exitStops(in direction: Direction, after stopID: String) -> [BusStop] {
         var reachable = Set<String>()
-        for pattern in patterns {
+        let ownStops = Set(direction.stops)
+        for pattern in patterns where ownStops.isSuperset(of: pattern.stops) {
             let ids = pattern.stops.map { stops.indices.contains($0) ? stops[$0].first : nil }
             guard let on = ids.indices.first(where: { ids[$0] == stopID && !pattern.noPickup.contains($0) }) else { continue }
             reachable.formUnion(ids[(on + 1)...].compactMap { $0 })

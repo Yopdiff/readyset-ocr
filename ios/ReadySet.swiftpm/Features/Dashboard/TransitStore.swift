@@ -35,10 +35,15 @@ final class TransitStore: ObservableObject {
     // MARK: 받기
 
     /// 직장에 정해 둔 버스의 시간표를 하루에 한 번 새로 받아요. 고른 버스가 없으면 아무 요청도 안 해요.
-    func refreshIfNeeded(workplaces: [Workplace], now: Date = .now) {
+    /// - shifts: 목록에서 지운 직장이라도 남겨 둔 근무가 있으면 그 버스도 새로 받아요
+    func refreshIfNeeded(workplaces: [Workplace], shifts: [Shift], now: Date = .now) {
         guard PremiumAccess.shared.isUnlocked(.transit) else { return }
-        let trips = workplaces.flatMap { [$0.commute.toWork, $0.commute.home] }.compactMap { $0 }
+        let commutes = Set((workplaces + shifts.filter { $0.end > now }.map(\.workplace)).map(\.commute))
+        let trips = commutes.flatMap { [$0.toWork, $0.home] }.compactMap { $0 }
         for key in Set(trips.map(Self.key)) where needsRefresh(key, now: now) {
+            // 바로 표시해 둬요: 앱을 켤 때 여러 번 불려도 한 번만 받고, "받는 중"으로 보이게
+            loading.insert(key)
+            lastAttempt[key] = now
             Task { await download(key) }
         }
     }
@@ -136,7 +141,7 @@ final class TransitStore: ObservableObject {
         case .ride(let bus): return .ready(TransitPlan(direction, bus: bus, shift: shift, timetable: timetable))
         case .noBus(let next):
             // 맞는 버스가 방금 떠난 경우: 이미 그 버스를 탄 사람일 수도 있어요
-            if direction == .toWork,
+            if direction == .toWork, now > .distantPast,
                case .ride(let left) = BusPlanner.toWork(shiftStart: shift.start, trip: trip, timetable: timetable, now: .distantPast) {
                 let late = next.map { " The next one gets you there at \($0.arrive.shortTimeText)." } ?? ""
                 return .noBus(workplace, title: "Your bus left at \(left.ride.departure.shortTimeText)",
@@ -161,10 +166,12 @@ final class TransitStore: ObservableObject {
     }
 
     /// 리마인더 알림의 버스 줄. 정해 둔 버스가 없거나 시간표를 모르면 nil
-    func reminderText(for shift: Shift, now: Date) -> String? {
+    /// - firesAt: 알림이 울리는 시각. 그때 이미 나갔어야 하는 버스는 적지 않아요
+    func reminderText(for shift: Shift, firesAt: Date) -> String? {
         guard PremiumAccess.shared.isUnlocked(.transit) else { return nil }
         var lines: [String] = []
-        switch state(.toWork, for: shift, now: now) {
+        switch state(.toWork, for: shift, now: .distantPast) {
+        case .ready(let plan) where plan.departure < firesAt: break
         case .ready(let plan):
             lines.append("\(plan.bus.trip.vehicleName) at \(plan.bus.ride.departure.shortTimeText). Leave by \(plan.departure.shortTimeText).")
         case .noBus(_, _, let text):
@@ -172,7 +179,7 @@ final class TransitStore: ObservableObject {
         default: break
         }
         // 퇴근 버스는 조심해야 할 때만: 막차이거나 아예 없을 때
-        switch state(.afterWork, for: shift, now: now) {
+        switch state(.afterWork, for: shift, now: .distantPast) {
         case .ready(let plan) where plan.bus.isLast:
             lines.append("Only one bus home after your shift: \(plan.bus.ride.departure.shortTimeText).")
         case .noBus(_, _, let text):

@@ -112,6 +112,8 @@ enum TransitState: Hashable {
 struct TransitAssistantSection: View {
     let toWork: TransitState
     let afterWork: TransitState
+    var editableIDs: Set<UUID> = []               // Commute 화면을 열 수 있는 직장 (지운 직장은 없음)
+    var onOpenCommute: (UUID) -> Void = { _ in }
     @State private var direction: TransitDirection = .toWork
     @State private var isDetailsExpanded = false
 
@@ -367,19 +369,24 @@ struct TransitAssistantSection: View {
     }
 
     /// 누르면 그 직장의 Commute 화면으로
+    @ViewBuilder
     private func commuteLink(_ workplace: Workplace, symbol: String, title: String, detail: String) -> some View {
-        NavigationLink {
-            WorkplaceCommuteView(workplaceID: workplace.id)
-        } label: {
-            HStack(spacing: 8) {
-                message(symbol: symbol, title: title, detail: detail)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .accessibilityHidden(true)
+        if editableIDs.contains(workplace.id) {
+            Button {
+                onOpenCommute(workplace.id)
+            } label: {
+                HStack(spacing: 8) {
+                    message(symbol: symbol, title: title, detail: detail)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+        } else {
+            message(symbol: symbol, title: title, detail: detail)
         }
-        .buttonStyle(.plain)
     }
 
     private func caption(_ text: String) -> some View {

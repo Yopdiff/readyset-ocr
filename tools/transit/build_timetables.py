@@ -94,8 +94,8 @@ def build(archive, city, today):
         raise SystemExit("This feed uses frequencies.txt, which this script doesn't read yet.")
     timezone = next(rows(archive, "agency.txt"))["agency_timezone"]
     running = {d: s for d, s in services_by_date(archive).items() if d >= today - dt.timedelta(days=1)}
-    if not running or max(running) < today:
-        raise SystemExit(f"The published timetable has already ended for {city['name']}.")
+    if today not in running:
+        raise SystemExit(f"The published timetable for {city['name']} doesn't cover today.")
 
     # The same bus can appear under several route_ids (one per timetable period), so group by number.
     routes, number_of = {}, {}

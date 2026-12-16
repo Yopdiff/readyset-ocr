@@ -9,6 +9,8 @@ struct DashboardView: View {
     let shifts: [Shift]
     @ObservedObject private var premium = PremiumAccess.shared
     @ObservedObject private var transit = TransitStore.shared
+    @EnvironmentObject private var store: ShiftStore
+    @State private var commuteWorkplaceID: UUID?   // 열려 있는 Commute 화면
 
     var body: some View {
         NavigationStack {
@@ -22,6 +24,7 @@ struct DashboardView: View {
             }
             .background(AppColor.background)
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(item: $commuteWorkplaceID) { WorkplaceCommuteView(workplaceID: $0) }
         }
     }
 
@@ -53,7 +56,9 @@ struct DashboardView: View {
                 if premium.isUnlocked(.transit) {
                     TransitAssistantSection(
                         toWork: transit.state(.toWork, for: ShiftSchedule.futureShifts(in: shifts, after: now).first, now: now),
-                        afterWork: transit.state(.afterWork, for: BusPlanner.homeShift(in: shifts, now: now), now: now)
+                        afterWork: transit.state(.afterWork, for: BusPlanner.homeShift(in: shifts, now: now), now: now),
+                        editableIDs: Set(store.workplaces.map(\.id)),
+                        onOpenCommute: { commuteWorkplaceID = $0 }
                     )
                 } else {
                     LockedModule(title: "Transit Assistant", symbol: "bus")

@@ -282,7 +282,7 @@ struct BusPickerView: View {
     @State private var step: Step = .route
     @State private var query = ""
     @State private var routes: [BusRouteIndex.Route]?
-    @State private var isLoading = false
+    @State private var isLoading = true
     @State private var loadFailed = false
     @State private var route: BusRouteIndex.Route?
     @State private var timetable: BusTimetable?
@@ -451,6 +451,13 @@ struct BusPickerView: View {
                 }
             }
             .font(AppFont.montserrat(13, .semibold, relativeTo: .subheadline))
+            if route != nil {
+                Button("Choose another route") {
+                    route = nil
+                    loadFailed = false
+                }
+                .font(AppFont.montserrat(13, .semibold, relativeTo: .subheadline))
+            }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -459,6 +466,7 @@ struct BusPickerView: View {
     private func loadRoutes() async {
         guard routes == nil else { return }
         isLoading = true
+        loadFailed = false
         routes = await transit.routes()
         loadFailed = routes == nil
         isLoading = false
@@ -467,6 +475,7 @@ struct BusPickerView: View {
     private func choose(_ item: BusRouteIndex.Route) async {
         route = item
         isLoading = true
+        loadFailed = false
         timetable = await transit.timetable(routeID: item.id)
         loadFailed = timetable == nil
         isLoading = false

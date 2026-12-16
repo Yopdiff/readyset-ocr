@@ -62,7 +62,7 @@ enum ReminderScheduler {
             }
             // 버스 줄 (저장된 시간표만 사용. 정해 둔 버스가 없으면 없음)
             let busLine = await MainActor.run {
-                TransitStore.shared.reminderText(for: plan.shift, now: sendTime)
+                TransitStore.shared.reminderText(for: plan.shift, firesAt: plan.fireDate)
             }
             content.body = [message(for: plan.shift, minutes: plan.minutes), busLine, weatherLine]
                 .compactMap { $0 }
