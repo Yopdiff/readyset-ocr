@@ -115,6 +115,9 @@ final class TransitStore: ObservableObject {
 
     // MARK: 화면·알림에 보여 줄 내용
 
+    /// 시간표가 새로 왔는지 알아보는 용도
+    var builtDates: [String: String] { timetables.mapValues(\.built) }
+    
     func savedTimetable(for trip: BusTrip) -> BusTimetable? { timetables[Self.key(trip)] }
 
     func state(_ direction: TransitDirection, for shift: Shift?, now: Date) -> TransitState {
