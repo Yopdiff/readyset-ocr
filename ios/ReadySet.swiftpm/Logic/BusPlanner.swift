@@ -134,6 +134,15 @@ enum BusPlanner {
             last: rides.last { $0.serviceDay == first.serviceDay }))
     }
     
+    /// 앞으로의 근무에 버스로 늦지 않으려면 몇 분 전에 집에서 나서야 하는지 (가장 일찍 나서는 날 기준, 5분 단위로 올림)
+    static func travelMinutesNeeded(for shifts: [Shift], trip: BusTrip, timetable: BusTimetable, now: Date) -> Int? {
+        let minutes = shifts.filter { $0.start > now }.compactMap { shift -> Int? in
+            guard case .ride(let bus) = toWork(shiftStart: shift.start, trip: trip, timetable: timetable, now: now) else { return nil }
+            return Int((shift.start.timeIntervalSince(bus.leave) / 300).rounded(.up)) * 5
+        }
+        return minutes.max()
+    }
+
     /// 퇴근 버스를 보여 줄 근무: 지금 일하는 중이면 그 근무, 아니면 다음 근무
     static func homeShift(in shifts: [Shift], now: Date) -> Shift? {
         shifts.filter { $0.end > now }.min { $0.start < $1.start }

@@ -32,6 +32,7 @@ struct ContentView: View {
     @AppStorage(AppStorageKey.hasCompletedOnboarding) private var hasCompletedOnboarding = false
     @State private var hasSeenStorageWarning = false
     @ObservedObject private var weather = WeatherStore.shared  // 출퇴근 날씨 (조건이 맞을 때만 요청)
+    @ObservedObject private var transit = TransitStore.shared  // 버스 시간표 (고른 노선만, 하루에 한 번)
     @ObservedObject private var premium = PremiumAccess.shared  // Premium 잠금 상태
     
     var body: some View {
@@ -53,8 +54,12 @@ struct ContentView: View {
             if phase == .active {
                 store.refreshReminders()
                 weather.refreshIfNeeded(shifts: store.shifts)
+                transit.refreshIfNeeded(workplaces: store.workplaces)
             }
         }
+        // 새 시간표를 받으면 아직 울리지 않은 리마인더의 버스 줄 다시 맞추기. 기상 알람 시각은 절대 바꾸지 않아요
+        .onChange(of: transit.timetables.mapValues(\.built)) { _, _ in store.refreshReminders() }
+        .onChange(of: store.workplaces) { _, workplaces in transit.refreshIfNeeded(workplaces: workplaces) }
         // 근무 추가·삭제·시간 변경 → 날씨가 필요한지 다시 확인 (필요 없거나 10분 안이면 요청 안 함)
         .onChange(of: store.shifts) { _, shifts in
             weather.refreshIfNeeded(shifts: shifts)
@@ -69,6 +74,7 @@ struct ContentView: View {
         .onChange(of: premium.isUnlocked(.commuteWeather)) { _, _ in
             store.refreshReminders()
             weather.refreshIfNeeded(shifts: store.shifts)
+            transit.refreshIfNeeded(workplaces: store.workplaces)
         }
         // 이미 근무·직장이 있는 사람(업데이트한 기존 사용자)은 온보딩을 건너뛰어요
         .task {
@@ -77,6 +83,7 @@ struct ContentView: View {
             }
             // 앱을 처음 켤 때(cold launch)는 scenePhase 변화가 안 올 수 있어서 여기서도 확인
             weather.refreshIfNeeded(shifts: store.shifts)
+            transit.refreshIfNeeded(workplaces: store.workplaces)
         }
         // 온보딩 끝 → (Show me how를 눌렀다면) 튜토리얼 시작
         .onChange(of: hasCompletedOnboarding) { _, completed in

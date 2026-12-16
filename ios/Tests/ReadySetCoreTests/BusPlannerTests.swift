@@ -106,6 +106,17 @@ final class BusPlannerTests: XCTestCase {
         XCTAssertEqual(answer, .noBus(next: nil))
     }
     
+    func testTravelTimeCoversTheEarliestDeparture() throws {
+        // leave 8:13 for 9:00 (47 min), leave 7:53 for 8:54 (61 min); Saturday has no bus
+        let shifts = [on(12, 14, 9), on(12, 15, 8, 54), on(12, 19, 9)].map { shift($0) }
+        func needed(_ shifts: [Shift]) throws -> Int? {
+            BusPlanner.travelMinutesNeeded(for: shifts, trip: toWork, timetable: try table(), now: on(12, 13, 12))
+        }
+        XCTAssertEqual(try needed(Array(shifts.prefix(1))), 50)
+        XCTAssertEqual(try needed(shifts), 65)
+        XCTAssertNil(try needed(Array(shifts.suffix(1))))
+    }
+
     func testHomeBusFollowsTheShiftInProgress() {
         let current = shift(at(2026, 12, 14, 9)), later = shift(at(2026, 12, 15, 9))
         XCTAssertEqual(BusPlanner.homeShift(in: [later, current], now: at(2026, 12, 14, 12))?.id, current.id)

@@ -51,7 +51,7 @@ struct SettingsView: View {
                     SettingsSection(title: "Workplaces") {
                         SettingsRow(
                             title: "Manage workplaces",
-                            subtitle: "Add, edit or remove workplaces",
+                            subtitle: "Names, pay, commute and bus times",
                             route: .workplaces
                         )
                     }
@@ -65,8 +65,8 @@ struct SettingsView: View {
                         )
                     }
                     
-                    // 교통 준비: 집 위치 (직장 위치는 Manage workplaces에서). 교통이 동작할 때만 보여요
-                    if TransitFeature.isLive {
+                    // 교통 준비: 집 위치 (직장 위치는 Manage workplaces에서). 주소가 필요할 때만 보여요
+                    if TransitFeature.needsAddresses {
                         SettingsSection(title: "Commute") {
                             SettingsRow(
                                 title: "Home location",
@@ -208,6 +208,7 @@ struct SettingsView: View {
                     store.eraseAllData()
                     home.location = nil      // 집 위치도 같이 지워요
                     weather.eraseAll()       // 날씨 설정·도시·저장된 예보도
+                    TransitStore.shared.eraseAll()   // 받아 둔 버스 시간표도
                 }
             } message: {
                 Text("This deletes every workplace, shift and setting on this device. This can't be undone.")

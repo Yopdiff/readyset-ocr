@@ -212,8 +212,33 @@ struct WorkplaceRow: View {
             }
             .buttonStyle(.plain)
             
-            // 직장 위치 화면으로 이동 (교통 준비, Premium). 교통이 동작할 때만 보여요
-            if TransitFeature.isLive {
+            // 이 직장의 기상 시간과 출퇴근 버스
+            Divider()
+            NavigationLink {
+                WorkplaceCommuteView(workplaceID: workplace.id)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "bus")
+                        .font(.system(size: 14, weight: .medium))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Commute")
+                            .font(AppFont.montserrat(13, .semibold, relativeTo: .subheadline))
+                        Text(workplace.commuteSummaryText)
+                            .font(AppFont.montserrat(11, relativeTo: .caption))
+                            .foregroundStyle(AppColor.primary.opacity(0.7))
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            // 직장 위치 화면으로 이동 (교통 준비, Premium). 주소가 필요할 때만 보여요
+            if TransitFeature.needsAddresses {
                 Divider()
                 NavigationLink {
                     WorkplaceLocationView(workplaceID: workplace.id)

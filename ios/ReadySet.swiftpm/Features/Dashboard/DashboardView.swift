@@ -2,12 +2,13 @@ import SwiftUI
 import Charts
 
 // MARK: - Dashboard 탭
-// Shift Weather Assistant (출퇴근 날씨) + Transit Assistant (UI만, Coming soon) + Earnings & Hours (수입·시간).
-// 실제 교통 데이터는 Phase 4에서 연결해요. (가짜 숫자는 넣지 않아요)
+// Shift Weather Assistant (출퇴근 날씨) + Transit Assistant (고른 버스의 예정 시각) + Earnings & Hours (수입·시간).
+// 가짜 숫자는 넣지 않아요.
 
 struct DashboardView: View {
     let shifts: [Shift]
     @ObservedObject private var premium = PremiumAccess.shared
+    @ObservedObject private var transit = TransitStore.shared
 
     var body: some View {
         NavigationStack {
@@ -50,8 +51,10 @@ struct DashboardView: View {
 
             Group {
                 if premium.isUnlocked(.transit) {
-                    // 교통 정보는 Phase 4에서 연결해요. 그 전까지 실제 앱은 Coming soon만 보여요
-                    TransitAssistantSection(toWork: .comingSoon, afterWork: .comingSoon)
+                    TransitAssistantSection(
+                        toWork: transit.state(.toWork, for: ShiftSchedule.futureShifts(in: shifts, after: now).first, now: now),
+                        afterWork: transit.state(.afterWork, for: BusPlanner.homeShift(in: shifts, now: now), now: now)
+                    )
                 } else {
                     LockedModule(title: "Transit Assistant", symbol: "bus")
                 }

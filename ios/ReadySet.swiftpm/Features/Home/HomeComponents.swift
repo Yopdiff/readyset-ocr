@@ -69,6 +69,7 @@ struct NextShiftCard: View {
     
     @EnvironmentObject private var store: ShiftStore
     @ObservedObject private var premium = PremiumAccess.shared   // 날씨·교통 줄은 Premium
+    @ObservedObject private var transit = TransitStore.shared
     
     var body: some View {
         let settings = store.alarmSettings
@@ -183,10 +184,17 @@ struct NextShiftCard: View {
             if premium.isUnlocked(.commuteWeather) || premium.isUnlocked(.transit) {
                 // 출퇴근 날씨 (꺼져 있으면 숨김). 저장된 예보만 써요
                 CommuteWeatherRow(shift: shift, now: now)
-                // 교통: Phase 4 전까지는 "Coming soon" (가짜 교통 정보는 보여 주지 않아요)
-                if premium.isUnlocked(.transit) {
-                    HomeTransitRow(state: .comingSoon)
+                // 이 직장에 출근 버스를 정해 둔 사람에게만 (차나 걸어서 가는 사람에게는 필요 없어요)
+                if premium.isUnlocked(.transit), shift.workplace.commute.toWork != nil {
+                    let transitState = transit.state(.toWork, for: shift, now: now)
+                    HomeTransitRow(state: transitState)
                         .padding(.top, 14)
+                    // 버스를 타러 나갈 시각보다 알람이 늦으면 알려 줘요 (알람을 저절로 바꾸지는 않아요)
+                    if case .ready(let plan) = transitState, let wakeUp, !shift.wakeUpAlarmOff, wakeUp >= plan.departure {
+                        PermissionWarningRow(text: "Your alarm rings too late for this bus. Change it in Settings > Manage workplaces > Commute.",
+                                             showsSettingsButton: false)
+                            .padding(.top, 14)
+                    }
                 }
             } else {
                 // 무료 사용자: 자물쇠 + 영역 이름만 한 줄
