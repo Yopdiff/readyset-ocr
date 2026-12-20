@@ -132,7 +132,8 @@
     if (m1 > 59 || m2 > 59) return { kind: 'unknown', raw: bare };
 
     const anyMer = mer1 || mer2;
-    const is24 = !anyMer && (hint24 || h1 > 12 || h2 > 12 || h1 === 0 || h2 === 0 || /(?<!\d)0\d[:.]\d{2}/.test(bare));
+    const own24 = !anyMer && (h1 > 12 || h2 > 12 || h1 === 0 || h2 === 0 || /(?<!\d)0\d[:.]\d{2}/.test(bare));
+    const is24 = own24 || (!anyMer && !!hint24);
     const to24 = (h, mer) => (h % 12) * 60 + (mer === 'p' ? 720 : 0);
     let s, e = null, assumed = false;
 
@@ -156,6 +157,11 @@
     }
     s %= 1440;
     if (e !== null) e %= 1440;
+    // "9-5" read as 24-hour only because other cells are (13:00-21:30) would end the next morning:
+    // read it as 12-hour instead, and let the user check it
+    if (is24 && !own24 && e !== null && e <= s) return Object.assign(parseShift(raw, codes, false), { assumed: true });
+    // a shift this long is more likely a misreading than a real shift
+    if (e !== null && ((e - s + 1440) % 1440 || 1440) > 14 * 60) assumed = true;
     return {
       kind: 'shift', start: hhmm(s), end: e === null ? null : hhmm(e),
       overnight: e !== null && e <= s, assumed, toClose,
@@ -165,28 +171,41 @@
   /**
    * Every shift in a cell: a split shift ("11-2 5-9", "8-12, 1-5") gives two.
    * Returns [] when the cell holds no shift (day off, empty, unreadable).
+   * `.dropped` lists the parts that were not used because they make no sense next to the first one
+   * ("9-5 10-6": the two overlap). The caller reports them, so nothing is guessed silently.
    */
   function parseShifts(raw, codes, hint24) {
     const first = parseShift(raw, codes, hint24);
     if (first.kind !== 'shift') return [];
     if (first.code) return [first];
     const text = fixSeparators(String(raw).replace(NOISE, ''));
-    const all = [];
+    const all = [], dropped = [];
     const re = new RegExp(TIME_RANGE.source, 'gi');
     let m;
     const toMin = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
     while ((m = re.exec(text))) {
       const r = parseShift(m[0], null, hint24);
       if (r.kind !== 'shift') continue;
+      // the same range twice ("9-5 9-5": OCR read the cell twice) is one shift
+      if (all.some((x) => x.start === r.start && x.end === r.end)) continue;
       const prev = all[all.length - 1];
-      // later halves come after the earlier ones: "11-2 5-9" is 5 PM, not 5 AM (only when AM/PM was guessed)
-      if (prev && r.assumed && prev.end && toMin(r.start) < toMin(prev.end)) {
-        const s = toMin(r.start) + 720, e = r.end === null ? null : toMin(r.end) + 720;
-        Object.assign(r, { start: hhmm(s), end: e === null ? null : hhmm(e), overnight: e !== null && e % 1440 <= s % 1440 });
+      if (prev && prev.end) {
+        // later halves come after the earlier ones: "11-2 5-9" is 5 PM, not 5 AM (only when AM/PM was guessed)
+        if (r.assumed && toMin(r.start) < toMin(prev.end)) {
+          const s = toMin(r.start) + 720, e = r.end === null ? null : toMin(r.end) + 720;
+          Object.assign(r, { start: hhmm(s), end: e === null ? null : hhmm(e), overnight: e !== null && e % 1440 <= s % 1440 });
+        }
+        // ...and must not overlap the earlier half or run into the next morning ("9-5 10-6" is not 9-5 + 22:00-06:00)
+        if (prev.overnight || toMin(r.start) < toMin(prev.end) || (r.assumed && r.overnight)) {
+          dropped.push(m[0].trim());
+          continue;
+        }
       }
       all.push(r);
     }
-    return all.length > 1 ? all : [first];
+    const out = all.length > 1 ? all : [first];
+    out.dropped = dropped;
+    return out;
   }
 
   // ------------------------------------------------------------------ dates
@@ -225,17 +244,58 @@
    * Are slash dates written day first (23/11)? Yes when at least two can only be day first and none can
    * only be month first, or when a row counts up in the first number ("1/12 | 2/12 | 3/12").
    */
-  function isDayFirst(lines) {
-    let dayOnly = 0, monthOnly = 0, countsUp = false;
+  const SLASH_PAIR = /(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(?:\d{4}|\d{2}))?(?![\d/])/g;
+
+  /**
+   * How slash dates are written. Evidence, strongest first:
+   *   - a date that only works one way (23/11 or 11/23)
+   *   - the first number counting up while the second stays the same, along a row ("1/12 | 2/12 | 3/12")
+   *     or down the lines of a list ("01/12 Tue", "02/12 Wed"…); the other way round means month first
+   *   - the weekday printed beside the date: Tue, Wed… step by the same days as one reading of the dates
+   * `decided` is false when nothing tells the two readings apart.
+   */
+  function slashOrder(lines, ref) {
+    let dayOnly = 0, monthOnly = 0, countsUp = false, countsDown = false;
+    const firsts = [];
     for (const l of lines) {
-      const pairs = [...l.text.matchAll(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/(?:\d{4}|\d{2}))?(?![\d/])/g)].map((m) => [+m[1], +m[2]]);
+      const pairs = [...l.text.matchAll(SLASH_PAIR)].map((m) => [+m[1], +m[2]]);
       for (const [a, b] of pairs) {
         if (a > 12 && a <= 31 && b >= 1 && b <= 12) dayOnly++;
         if (b > 12 && b <= 31 && a >= 1 && a <= 12) monthOnly++;
       }
       if (pairs.length >= 3 && pairs.every(([a, b], i) => !i || (b === pairs[0][1] && a === pairs[i - 1][0] + 1))) countsUp = true;
+      if (pairs.length) {
+        // the weekday written next to the line's first date, if any
+        const wi = l.words.findIndex((w) => new RegExp(SLASH_PAIR.source).test(w.text));
+        const near = wi < 0 ? null : [l.words[wi - 1], l.words[wi + 1]].find((w) => w && WEEKDAY.test(w.text));
+        const m = near && DAY_TOKEN.exec(near.text.replace(NOISE, ''));
+        firsts.push({ a: pairs[0][0], b: pairs[0][1], wd: m ? DAY_INDEX[(m[2] || m[3]).slice(0, 3).toLowerCase()] : null });
+      }
     }
-    return monthOnly === 0 && (dayOnly >= 2 || countsUp);
+    // down the lines of a list: one date per line
+    const rises = (xs) => xs.every((x, i) => !i || x > xs[i - 1]);
+    if (firsts.length >= 3) {
+      if (firsts.every((f) => f.b === firsts[0].b) && rises(firsts.map((f) => f.a))) countsUp = true;
+      if (firsts.every((f) => f.a === firsts[0].a) && rises(firsts.map((f) => f.b))) countsDown = true;
+    }
+    // weekdays: do they step like the day-first or the month-first dates?
+    let wdDay = 0, wdMonth = 0;
+    const withWd = firsts.filter((f) => f.wd != null);
+    const dn = (m, d) => {
+      if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+      const y = pickYear(m, d, ref);
+      return isRealDate(y, m, d) ? dayNumber(iso(y, m, d)) : null;
+    };
+    withWd.slice(1).forEach((f, i) => {
+      const p = withWd[i], step = (f.wd - p.wd + 7) % 7;
+      const day = [dn(p.b, p.a), dn(f.b, f.a)], month = [dn(p.a, p.b), dn(f.a, f.b)];
+      if (day[0] != null && day[1] != null && ((day[1] - day[0]) % 7 + 7) % 7 === step) wdDay++;
+      if (month[0] != null && month[1] != null && ((month[1] - month[0]) % 7 + 7) % 7 === step) wdMonth++;
+    });
+    if (monthOnly > 0) return { dayFirst: false, decided: true };
+    if (dayOnly >= 2 || countsUp) return { dayFirst: wdMonth <= wdDay || wdMonth < 2, decided: true };
+    if (wdDay >= 2 && wdDay > wdMonth) return { dayFirst: true, decided: true };
+    return { dayFirst: false, decided: countsDown || (wdMonth >= 2 && wdMonth > wdDay) || dayOnly > 0 };
   }
 
   const iso = (y, m, d) => y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
@@ -346,9 +406,13 @@
   }
 
   // ------------------------------------------------------------------ legend (shift codes)
+  // words a legend may use beside its one time range ("A  Opening 07:00 – 15:00"); any other word (a name) means
+  // the line is a table row: "X Cindy 9-5 OFF 9-5" (a checkbox read as X) must not make every X a 9-5 shift
+  const LEGEND_WORD = /^([ap]\.?m?\.?|to|hrs?|hours?|shift|morning|opening|open|closing|close|cl|evening|night|mid|middle|early|late|day|swing|overnight|오전|오후|근무|시간|주간|야간|오픈|마감|미들)$/i;
+
   /** Lines like "A  07:00 – 15:00" or "X  Day off" define what single-letter cells mean. */
   function findLegend(lines) {
-    const codes = {}, used = [];
+    const codes = {}, used = [], from = {};
     let shiftCodes = 0;
     for (const l of lines) {
       for (let i = 0; i < Math.min(3, l.words.length - 1); i++) {
@@ -357,9 +421,14 @@
         const tok = l.words[i].text.replace(NOISE, '').toUpperCase();
         if (!/^[A-Z]$/.test(tok)) continue;
         if (/^\p{L}$/u.test(l.words[i + 1].text.replace(NOISE, ''))) continue;   // "g B 15:00": B is the code
-        const r = parseShift(joinWords(l.words.slice(i + 1)));
-        if (r.kind === 'shift' || r.kind === 'off') {
+        const rest = joinWords(l.words.slice(i + 1));
+        const r = parseShift(rest);
+        const ranges = (fixSeparators(rest).match(new RegExp(TIME_RANGE.source, 'gi')) || []).length;
+        const words = rest.replace(new RegExp(TIME_RANGE.source, 'gi'), ' ').split(/\s+/).map((w) => w.replace(NOISE, ''));
+        const legendLike = r.kind === 'off' || (ranges === 1 && words.every((w) => !/\p{L}{2}/u.test(w) || LEGEND_WORD.test(w)));
+        if ((r.kind === 'shift' || r.kind === 'off') && legendLike) {
           codes[tok] = r;
+          from[tok] = l;
           used.push(l);
           if (r.kind === 'shift') shiftCodes++;
         }
@@ -368,7 +437,36 @@
     }
     if (!shiftCodes) return null;
     Object.defineProperty(codes, 'lines', { value: used });   // not a code: these lines are not part of the table
+    Object.defineProperty(codes, 'from', { value: from });    // the line each code was read from
     return codes;
+  }
+
+  /**
+   * A legend is written outside the table (usually under it). A "code line" between the header and the
+   * table's last row is a row of the table that happens to start with a letter: drop it.
+   */
+  function legendOutside(codes, lines, headers) {
+    if (!codes) return null;
+    const keep = {}, used = [], from = {};
+    let shiftCodes = 0;
+    const isRow = (l) => !codes.lines.includes(l)
+      && l.words.filter((w) => ['shift', 'off'].includes(parseShift(w.text, codes).kind)).length >= 2;
+    for (const tok of Object.keys(codes)) {
+      const l = codes.from[tok];
+      const inside = headers.some((h, i) => {
+        const nextY = i + 1 < headers.length ? headers[i + 1].line.yc : Infinity;
+        return l.yc > h.line.yc && lines.some((x) => x.yc > l.yc && x.yc < nextY && isRow(x));
+      });
+      if (inside) continue;
+      keep[tok] = codes[tok];
+      from[tok] = l;
+      if (!used.includes(l)) used.push(l);
+      if (codes[tok].kind === 'shift') shiftCodes++;
+    }
+    if (!shiftCodes) return null;
+    Object.defineProperty(keep, 'lines', { value: used });
+    Object.defineProperty(keep, 'from', { value: from });
+    return keep;
   }
 
   // ------------------------------------------------------------------ weekday-only headers
@@ -476,6 +574,91 @@
     return null;
   }
 
+  /**
+   * The dates on a line that can be column headers. A range ("Nov 30 - Dec 6") or a date of printing
+   * ("posted Nov 28") is a title, not a column: a title line must never become the table's header,
+   * or its dates would widen the days the schedule is said to cover.
+   */
+  function columnDates(line, dates) {
+    const RANGE = /^\s*([-–—~]|to)\s*$/i;
+    return dates.filter((d, i) => {
+      const before = line.text.slice(i ? dates[i - 1].b + 1 : 0, d.a);
+      const after = dates[i + 1] ? line.text.slice(d.b + 1, dates[i + 1].a) : '';
+      return !(i && RANGE.test(before)) && !RANGE.test(after)
+        && !/(print|post|updat|creat|generat|issued|출력|작성|게시|수정)\D*$/i.test(before);
+    });
+  }
+
+  const dayNumber = (d) => Math.round(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / DAY_MS);
+  const fromDayNumber = (n) => {
+    const dt = new Date(n * DAY_MS);
+    return iso(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+  };
+
+  /**
+   * Dates in a header (or down the side of a transposed table) normally go up one day per column.
+   * `cols` = [{date, k, raw}] in order, k = the column's position (0, 1, 2… with gaps for unread columns).
+   *   - all agree                     → nothing to do
+   *   - one date disagrees and is out of order ("11/28" between 11/24 and 11/26): misread, so it is
+   *                                     repaired and reported
+   *   - still rising                  → the schedule may skip days on purpose (Mon, Wed, Fri): left alone
+   *   - otherwise                     → the dates cannot be trusted: the user must confirm them
+   */
+  function checkDateSequence(cols, out) {
+    const n = cols.length;
+    if (n < 3) return;
+    // newest first is written too: try both directions and keep the one more dates agree with
+    const [dir, bases, mode, count] = [1, -1].map((d) => {
+      const bs = cols.map((c) => dayNumber(c.date) - d * c.k);
+      const tally = new Map();
+      bs.forEach((b) => tally.set(b, (tally.get(b) || 0) + 1));
+      return [d, bs, ...[...tally].sort((p, q) => q[1] - p[1])[0]];
+    }).sort((p, q) => q[3] - p[3])[0];
+    if (count === n) return;
+    const ordered = cols.every((c, i) => !i || (dayNumber(c.date) - dayNumber(cols[i - 1].date)) * dir > 0);
+    if (ordered) return;
+    if (count === n - 1) {
+      const c = cols[bases.findIndex((b) => b !== mode)];
+      c.date = fromDayNumber(mode + dir * c.k);
+      out.issues.push({ date: c.date, raw: c.raw, header: true });
+      return;
+    }
+    out.datesAssumed = true;
+  }
+
+  /**
+   * The columns under a header row. Column spacing comes from the closest pair of columns, so a header
+   * date that could not be read (a smudge, "2/30") leaves a gap instead of making every column look
+   * twice as wide. A gap is filled with the missing dates when the dates on both sides agree; otherwise
+   * it becomes a column without a date, whose shifts are reported instead of given to a neighbour.
+   * Returns {cols: [{date|null, xc, near}], spacing}.
+   */
+  function headerColumns(header, out) {
+    const read = header.dates.slice().sort((a, b) => a.xc - b.xc);
+    const gaps = read.slice(1).map((c, i) => c.xc - read[i].xc);
+    const med = median(gaps) || 60;
+    const low = [...gaps].sort((a, b) => a - b)[Math.floor((gaps.length - 1) / 4)] || med;
+    const spacing = low > med * 0.3 && gaps.some((g) => g > low * 1.5) ? low : med;
+    const cols = read.map((d) => ({ date: d.date, xc: d.xc, k: 0, raw: d.a == null ? '' : header.line.text.slice(d.a, d.b + 1) }));
+    cols.forEach((c, i) => {
+      if (!i) return;
+      const r = (c.xc - cols[i - 1].xc) / spacing;
+      c.k = cols[i - 1].k + (Math.abs(r - Math.round(r)) <= 0.25 ? Math.max(1, Math.round(r)) : 1);
+    });
+    if (header.dates[0] && header.dates[0].a != null) checkDateSequence(cols, out);
+    const all = [];
+    cols.forEach((c, i) => {
+      const next = cols[i + 1];
+      all.push({ date: c.date, xc: c.xc });
+      if (!next || next.k - c.k < 2) return;
+      const fits = dayNumber(next.date) - dayNumber(c.date) === next.k - c.k;
+      for (let k = c.k + 1; k < next.k; k++) {
+        all.push({ date: fits ? fromDayNumber(dayNumber(c.date) + k - c.k) : null, xc: c.xc + (next.xc - c.xc) * (k - c.k) / (next.k - c.k), near: c.date });
+      }
+    });
+    return { cols: all, spacing };
+  }
+
   // ------------------------------------------------------------------ layouts
   /**
    * Does the schedule itself use a 24-hour clock (a time like 13:30)? If so, "5:30 - 11:00" in it is
@@ -505,13 +688,20 @@
     for (const c of cells) {
       const raw = joinWords(c.words);
       const r = parseShift(raw, codes, hint24);
+      if (!c.date) {
+        // a cell whose day is unknown: never a shift, but the user hears about it
+        if (r.kind === 'shift' || r.kind === 'unknown') out.issues.push({ date: c.near, raw: raw.replace(NOISE, '') });
+        continue;
+      }
       if (r.kind === 'shift') {
-        for (const one of parseShifts(raw, codes, hint24)) {
+        const found = parseShifts(raw, codes, hint24);
+        for (const one of found) {
           out.shifts.push({
             date: c.date, start: one.start, end: one.end, overnight: one.overnight,
             assumed: one.assumed, toClose: one.toClose, raw: raw.replace(NOISE, ''), conf: minConf(c.words),
           });
         }
+        for (const d of found.dropped || []) out.issues.push({ date: c.date, raw: d });
       } else if (r.kind === 'unknown') out.issues.push({ date: c.date, raw: r.raw });
       for (const ws of c.loose || []) out.issues.push({ date: c.date, raw: joinWords(ws).replace(NOISE, '') });
     }
@@ -579,10 +769,9 @@
     return unread.length ? unread.flat() : own;
   }
 
-  function parseGrid(lines, header, dates, names, codes, skip) {
-    const cols = dates.slice().sort((a, b) => a.xc - b.xc);
+  /** `cols` from headerColumns: a column whose date is unknown has date null. */
+  function parseGrid(lines, header, cols, spacing, names, codes, skip) {
     const centres = cols.map((c) => c.xc);
-    const spacing = median(centres.slice(1).map((c, i) => c - centres[i])) || 60;
     const leftBound = centres[0] - spacing / 2;
     const legend = (codes && codes.lines) || [];
     const labelOf = (l) => cleanLabel(joinWords(l.words.filter((w) => xc(w) < leftBound)));
@@ -596,10 +785,16 @@
     for (const l of body.filter(isLabelled)) {
       const label = labelOf(l), { lines: own, loose } = joined.get(l);
       const cells = cols.map((c, i) => ({
-        date: c.date,
+        date: c.date, near: c.near,
         words: cellText(own.map((x) => wordsIn(x, i)), wordsIn(l, i), codes),
         loose: loose.map((x) => wordsIn(x, i)).filter((ws) => parseShift(joinWords(ws), codes).kind === 'shift'),
       }));
+      // a shift outside every column (under a header date that could not be read) belongs to no day
+      const stray = l.words.filter((w) => xc(w) >= leftBound && nearestIndex(centres, xc(w), spacing * 0.6) < 0);
+      if (parseShift(joinWords(stray), codes).kind === 'shift') {
+        const near = cols[nearestIndex(centres, xc(stray[0]), Infinity)];
+        cells.push({ date: null, near: near.date || near.near, words: stray, loose: [] });
+      }
       // a row counts as part of the table only if a cell reads as a shift or a day off:
       // a note under the table ("Jamie Park — call me pls") must not compete with the real row
       const filled = cells.filter((c) => ['shift', 'off'].includes(parseShift(joinWords(c.words), codes).kind)).length;
@@ -614,16 +809,26 @@
     return rows.filter((r) => r.filled || (r.yc >= top && r.yc <= bottom));
   }
 
-  /** The same person in several stacked tables is one candidate with all their cells (not two look-alikes). */
+  /**
+   * The same person in several stacked tables is one candidate with all their cells (not two look-alikes).
+   * Two rows with the same label in ONE table (`r.table`) are two people ("Chris" and "Chris"): they stay
+   * two candidates, so the user is asked which one they are.
+   */
   function mergeRows(rows) {
-    const byName = new Map();
+    const out = [], byName = new Map();
     for (const r of rows) {
       const key = letters(r.label);
       const seen = byName.get(key);
-      if (seen) seen.cells = seen.cells.concat(r.cells);
-      else byName.set(key, Object.assign({}, r, { cells: r.cells.slice() }));
+      if (seen && !seen.tables.has(r.table)) {
+        seen.cells = seen.cells.concat(r.cells);
+        seen.tables.add(r.table);
+        continue;
+      }
+      const c = Object.assign({}, r, { cells: r.cells.slice(), tables: new Set([r.table]) });
+      out.push(c);
+      if (!seen) byName.set(key, c);
     }
-    return [...byName.values()];
+    return out;
   }
 
   function parseTransposed(lines, dateLines, names) {
@@ -689,6 +894,7 @@
               assumed: r.assumed, toClose: r.toClose, raw: joinWords(ws).replace(NOISE, ''), conf: minConf(ws),
             });
           }
+          for (const d of found.dropped || []) out.issues.push({ date: dl.d.date, raw: d });
           break;
         }
       }
@@ -716,7 +922,7 @@
       if (sorted.length) Object.assign(out, { firstDate: sorted[0], lastDate: sorted[sorted.length - 1] });
     };
 
-    const dayFirst = isDayFirst(lines);
+    const order = slashOrder(lines, ref), dayFirst = order.dayFirst;
     const dated = lines.map((line) => ({ line, dates: findDates(line, ref, dayFirst) })).filter((x) => x.dates.length);
 
     const useSeries = (series) => {
@@ -730,7 +936,7 @@
 
     // grid: a line holds a row of dates. A screenshot may stack several week tables, each with its own
     // header row: every header reads the rows below it, up to the next header.
-    let headers = dated.filter((x) => x.dates.length >= 3).map((x) => ({ line: x.line, dates: x.dates }));
+    let headers = dated.map((x) => ({ line: x.line, dates: columnDates(x.line, x.dates) })).filter((x) => x.dates.length >= 3);
     if (!headers.length) {
       // no dates in the header? try weekday names (SUN MON TUE ...)
       const wk = findWeekdayHeader(lines, dated, ref, opts.weekOf);
@@ -741,12 +947,15 @@
     }
     if (headers.length) {
       out.layout = 'grid';
-      const codes = findLegend(lines);
+      const codes = legendOutside(findLegend(lines), lines, headers);
+      const tables = headers.map((h) => headerColumns(h, out));
       const rows = mergeRows(headers.flatMap((h, i) => {
         const nextY = i + 1 < headers.length ? headers[i + 1].line.yc : Infinity;
-        return parseGrid(lines.filter((l) => l.yc < nextY), h.line, h.dates, names, codes, h.numberLine);
+        return parseGrid(lines.filter((l) => l.yc < nextY), h.line, tables[i].cols, tables[i].spacing, names, codes, h.numberLine)
+          .map((r) => Object.assign(r, { table: i }));
       }));
-      cover(headers.flatMap((h) => h.dates.map((d) => d.date)));
+      // the days the schedule covers come from its own columns only, never from a title above it
+      cover(tables.flatMap((t) => t.cols.map((c) => c.date).filter(Boolean)));
       const match = useSeries(rows);
       if (match) cellsToShifts(match.cells, codes, out, uses24h(rows.flatMap((r) => r.cells)));
       return finish(out);
@@ -768,6 +977,9 @@
     if (multi) {
       out.layout = 'transposed';
       const cols = mergeRows(parseTransposed(lines, dateLines, names));
+      const side = dateLines.map((dl, k) => ({ date: dl.d.date, k, raw: dl.line.text.slice(dl.d.a, dl.d.b + 1) }));
+      checkDateSequence(side, out);
+      dateLines.forEach((dl, k) => { if (side[k].date !== dl.d.date) dl.d = Object.assign({}, dl.d, { date: side[k].date }); });
       cover(dateLines.map((dl) => dl.d.date));
       const match = useSeries(cols);
       if (match) cellsToShifts(match.cells, null, out, uses24h(cols.flatMap((c) => c.cells)));
@@ -777,6 +989,11 @@
     out.layout = 'list';
     const first = lines.indexOf(dateLines[0].line), last = lines.indexOf(dateLines[dateLines.length - 1].line);
     cover(parseList(lines, dateLines, out, uses24h(lines.slice(first, last + 3).map((l) => ({ words: l.words })))));
+    // "01/02, 05/06, 03/04": nothing says which number is the month, and one reading gives days months
+    // apart. The user must check the dates.
+    const days = dateLines.map((dl) => dayNumber(dl.d.date));
+    const slashed = dateLines.some((dl) => /^\d{1,2}\s?\/\s?\d{1,2}$/.test(dl.line.text.slice(dl.d.a, dl.d.b + 1)));
+    if (slashed && !order.decided && (Math.max(...days) - Math.min(...days) > 31 || days.some((d, i) => i && d < days[i - 1]))) out.datesAssumed = true;
     return finish(out);
   }
 

@@ -84,7 +84,7 @@ final class ShiftStore: ObservableObject {
         self.shifts = shiftRecords.map { record in
             // 직장 연결이 끊긴 근무도 버리지 않아요 (버리면 그 근무의 알람이 조용히 사라져요)
             Shift(id: record.id,
-                  workplace: record.workplace.map { Workplace(record: $0) } ?? Workplace(name: "Unknown workplace"),
+                  workplace: record.workplace.map { Workplace(record: $0) } ?? Self.unknownWorkplace,
                   start: record.start, end: record.end,
                   wakeUpAlarmOff: record.wakeUpAlarmOff, remindersOff: record.remindersOff)
         }
@@ -199,8 +199,11 @@ final class ShiftStore: ObservableObject {
     /// 근무 추가 (같은 직장·같은 시간 근무는 건너뜀). 실제로 추가된 개수를 돌려줌
     @discardableResult
     func addShifts(_ newShifts: [Shift]) -> Int {
-        let fresh = newShifts.filter { new in
-            !shifts.contains { $0.workplace.id == new.workplace.id && $0.start == new.start && $0.end == new.end }
+        // 이미 저장된 근무와도, 같은 묶음 안의 앞선 근무와도 같으면 건너뜀 (안 그러면 알람·알림·급여가 두 배가 돼요)
+        var fresh: [Shift] = []
+        for new in newShifts {
+            let isSame: (Shift) -> Bool = { $0.workplace.id == new.workplace.id && $0.start == new.start && $0.end == new.end }
+            if !shifts.contains(where: isSame), !fresh.contains(where: isSame) { fresh.append(new) }
         }
         for shift in fresh {
             context?.insert(ShiftRecord(from: shift, workplace: existingOrNewRecord(for: shift.workplace)))
@@ -218,16 +221,23 @@ final class ShiftStore: ObservableObject {
 
     /// 근무표를 다시 올렸을 때: 이 직장의 이 기간 근무를 새 근무표의 근무로 바꿔요.
     /// (시간이 30분만 바뀌어도 근무와 알람이 두 개가 되거나, 빠진 근무가 남지 않게)
-    /// 같은 날 근무에 사용자가 꺼 둔 알람·리마인더는 그대로 이어받아요.
+    /// 사용자가 꺼 둔 알람·리마인더는 같은 근무(시작 시각이 같음)에서 이어받아요.
+    /// 시간이 바뀐 근무는 그날 옛 근무도 새 근무도 하나뿐일 때만 같은 근무로 봐요.
+    /// 같은 날 근무가 여럿이면 짐작하지 않아요: 오전 근무 알람을 꺼 뒀다고 오후 근무 알람까지 꺼지면 안 돼요.
     @discardableResult
     func replaceShifts(of workplaceID: UUID, in interval: DateInterval, with newShifts: [Shift]) -> Int {
         let old = savedShifts(of: workplaceID, startingIn: interval)
         let calendar = Calendar.current
         var incoming = newShifts
         for i in incoming.indices {
-            if let sameDay = old.first(where: { calendar.isDate($0.start, inSameDayAs: incoming[i].start) }) {
-                incoming[i].wakeUpAlarmOff = sameDay.wakeUpAlarmOff
-                incoming[i].remindersOff = sameDay.remindersOff
+            let day = incoming[i].start
+            let oldThatDay = old.filter { calendar.isDate($0.start, inSameDayAs: day) }
+            let newThatDay = newShifts.filter { calendar.isDate($0.start, inSameDayAs: day) }
+            let same = oldThatDay.first { $0.start == incoming[i].start }
+                ?? (oldThatDay.count == 1 && newThatDay.count == 1 ? oldThatDay.first : nil)
+            if let same {
+                incoming[i].wakeUpAlarmOff = same.wakeUpAlarmOff
+                incoming[i].remindersOff = same.remindersOff
             }
         }
         for shift in old {
@@ -323,6 +333,9 @@ final class ShiftStore: ObservableObject {
     }
     
     /// 근무에 연결할 직장 기록. 없으면 만들어요 (연결이 빈 채로 저장되면 다음에 직장을 알 수 없어요)
+    /// 직장 연결이 끊긴 근무가 모두 같은 직장으로 묶이게 ID를 고정해요 (앱을 켤 때마다 달라지면 다시 올린 근무표로 바꿀 수 없어요)
+    static let unknownWorkplace = Workplace(id: UUID(uuidString: "00000000-0000-0000-0000-00000000DEAD")!, name: "Unknown workplace")
+    
     private func existingOrNewRecord(for workplace: Workplace) -> WorkplaceRecord? {
         guard let context else { return nil }
         if let record = workplaceRecord(workplace.id) { return record }

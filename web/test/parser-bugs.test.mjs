@@ -340,3 +340,84 @@ test('the first and last day on the schedule are reported, with or without a shi
   assert.equal(list.layout, 'list');
   assert.deepEqual([list.firstDate, list.lastDate], ['2026-11-23', '2026-11-25'], 'a date without a shift is not part of the schedule');
 });
+
+// ================================================================ 2026-12-20 review: never a silent wrong shift
+
+test('legend pollution: a checkbox "X" in front of a coworker does not turn X day-off cells into shifts', () => {
+  const out = read([...HEADER, ...row(30, 'X Cindy', ['9-5', 'OFF', '9-5']), ...row(60, 'Jamie Park', ['10-6', 'X', 'OFF'])]);
+  assert.deepEqual(shiftsOf(out), ['2026-11-23 10:00-18:00']);
+  // a real legend under the table may still give X a meaning
+  const legend = read([...HEADER, ...row(30, 'Alex Kim', ['A', 'X', 'A']), ...row(60, 'Jamie Park', ['A', 'X', 'OFF']),
+    word('A', 60, 100, 10), ...['07:00', '-', '15:00'].map((t, i) => word(t, 100 + i * 34, 100, 30)),
+    word('X', 60, 120, 10), ...['15:00', '-', '23:00'].map((t, i) => word(t, 100 + i * 34, 120, 30))]);
+  assert.deepEqual(shiftsOf(legend), ['2026-11-23 07:00-15:00', '2026-11-24 15:00-23:00']);
+});
+
+test('missing header columns: cells under unread header dates keep their own day', () => {
+  const out = read([...row(0, 'Name', ['11/23', '11/24', '2/30', '11/26', 'xx', '11/28', '11/29']),
+    ...row(30, 'Jamie Park', ['9-5', 'OFF', '9-5', '10-6', 'OFF', 'OFF', '9-5'])]);
+  assert.equal(out.match.label, 'Jamie Park');
+  assert.deepEqual(shiftsOf(out), ['2026-11-23 09:00-17:00', '2026-11-25 09:00-17:00', '2026-11-26 10:00-18:00', '2026-11-29 09:00-17:00']);
+  assert.deepEqual([out.firstDate, out.lastDate], ['2026-11-23', '2026-11-29']);
+  // a column whose date cannot be worked out: its shift is reported, never given a neighbour's date
+  const gap = read([...row(0, 'Name', ['11/23', '11/24', 'xx', '11/27']), ...row(30, 'Jamie Park', ['OFF', 'OFF', '9-5', 'OFF'])]);
+  assert.deepEqual(shiftsOf(gap), []);
+  assert.ok(gap.issues.some((i) => i.raw.includes('9-5')), JSON.stringify(gap.issues));
+});
+
+test('misread header date: 11/23 11/24 11/28 11/26 is repaired to 11/25 and reported', () => {
+  const out = read([...row(0, 'Name', ['11/23', '11/24', '11/28', '11/26']), ...row(30, 'Jamie Park', ['OFF', 'OFF', '9-5', 'OFF'])]);
+  assert.deepEqual(shiftsOf(out), ['2026-11-25 09:00-17:00']);
+  assert.ok(out.issues.some((i) => i.date === '2026-11-25' && i.raw.includes('11/28')), JSON.stringify(out.issues));
+  // a schedule that skips days on purpose is left alone
+  const skip = read([...row(0, 'Name', ['11/23', '11/25', '11/27']), ...row(30, 'Jamie Park', ['9-5', 'OFF', '9-5'])]);
+  assert.deepEqual(shiftsOf(skip), ['2026-11-23 09:00-17:00', '2026-11-27 09:00-17:00']);
+  assert.deepEqual(skip.issues, []);
+  assert.equal(skip.datesAssumed, false);
+  // dates that make no sense together must be confirmed
+  const mixed = read([...row(0, 'Name', ['11/23', '11/29', '11/24', '11/30']), ...row(30, 'Jamie Park', ['9-5', 'OFF', '9-5', 'OFF'])]);
+  assert.equal(mixed.datesAssumed, true);
+});
+
+test('same name twice in one table: two people, so the user is asked', () => {
+  const out = read([...HEADER, ...row(30, 'Chris', ['9-5', 'OFF', '9-5']), ...row(60, 'Chris', ['1-9', '1-9', 'OFF'])], ['Chris']);
+  assert.equal(out.ambiguous, true);
+  assert.equal(out.candidates.length, 2);
+  assert.ok(shiftsOf(out).length <= 2, 'the two rows must not be merged: ' + shiftsOf(out));
+});
+
+test('day-first list: "01/12 Tue 9-5", "02/12 Wed OFF"... is December', () => {
+  const list = (texts) => texts.flatMap((t, i) => t.split(' ').map((q, k) => word(q, k * 50, i * 30, 40)));
+  const out = read(list(['01/12 Tue 9-5', '02/12 Wed OFF', '03/12 Thu 10-6', '04/12 Fri 9-5', '07/12 Mon 10-6']));
+  assert.equal(out.layout, 'list');
+  assert.deepEqual(shiftsOf(out), ['2026-12-01 09:00-17:00', '2026-12-03 10:00-18:00', '2026-12-04 09:00-17:00', '2026-12-07 10:00-18:00']);
+  const bare = read(list(['01/12 9-5', '02/12 OFF', '03/12 10-6']));
+  assert.deepEqual(shiftsOf(bare), ['2026-12-01 09:00-17:00', '2026-12-03 10:00-18:00']);
+  // undecidable and months apart: the user must check the dates
+  const odd = read(list(['01/02 9-5', '05/06 10-6', '03/04 9-5']));
+  assert.equal(odd.datesAssumed, true);
+});
+
+test('24-hour hint: one 13:00-21:30 cell does not turn 9-5 into a 20-hour night shift', () => {
+  const out = read([...HEADER, ...row(30, 'Jamie Park', ['9-5', 'OFF', 'OFF']), ...row(60, 'Sam Cho', ['13:00-21:30', 'OFF', 'OFF'])]);
+  assert.deepEqual(shiftsOf(out), ['2026-11-23 09:00-17:00']);
+  assert.equal(out.shifts[0].assumed, true);
+  assert.equal(RS.parseShift('06:00-22:00').assumed, true, 'a 16-hour shift must be checked');
+});
+
+test('duplicate text: a cell read twice ("9-5 9-5") is one shift', () => {
+  const out = read([...HEADER, ...row(30, 'Jamie Park', ['9-5 9-5', 'OFF', 'OFF'])]);
+  assert.deepEqual(shiftsOf(out), ['2026-11-23 09:00-17:00']);
+  // two overlapping ranges: the second is not moved to the night, it is reported
+  const two = read([...HEADER, ...row(30, 'Jamie Park', ['9-5 10-6', 'OFF', 'OFF'])]);
+  assert.deepEqual(shiftsOf(two), ['2026-11-23 09:00-17:00']);
+  assert.ok(two.issues.some((i) => i.date === '2026-11-23'), JSON.stringify(two.issues));
+});
+
+test('title dates do not widen the replace range: "Nov 30 - Dec 6 (posted Nov 28)" over Mon/Tue/Wed', () => {
+  const title = ['Nov', '30', '-', 'Dec', '6', '(posted', 'Nov', '28)'].map((t, i) => word(t, i * 34, -40, 30));
+  const out = read([...title, ...row(0, 'Name', WEEK), ...row(30, 'Jamie Park', ['9-5', 'OFF', 'OFF'])]);
+  assert.equal(out.match && out.match.label, 'Jamie Park');
+  assert.deepEqual(shiftsOf(out), ['2026-11-30 09:00-17:00']);
+  assert.deepEqual([out.firstDate, out.lastDate], ['2026-11-30', '2026-12-02']);
+});
