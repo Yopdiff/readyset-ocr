@@ -41,7 +41,7 @@ jobs:
           plutil -replace NSAlarmKitUsageDescription -string "ReadySet sets wake-up alarms before your shifts." "$PLIST"
           plutil -replace CFBundleDisplayName -string "ReadySet" "$PLIST"
           plutil -replace CFBundleIdentifier -string "com.readyset.testbuild" "$PLIST"
-          # The app is still called "나의 앱" in Playgrounds. Install tools on Windows can garble that file name.
+          # Playgrounds used to name the app "나의 앱". Install tools on Windows can garble a non-English file name, so keep this rename.
           OLD=$(plutil -extract CFBundleExecutable raw "$PLIST")
           if [ "$OLD" != "ReadySet" ]; then
             mv "$RUNNER_TEMP/out/Payload/ReadySet.app/$OLD" "$RUNNER_TEMP/out/Payload/ReadySet.app/ReadySet"

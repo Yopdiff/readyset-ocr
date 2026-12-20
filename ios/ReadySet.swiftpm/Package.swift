@@ -8,13 +8,13 @@ import PackageDescription
 import AppleProductTypes
 
 let package = Package(
-    name: "나의 앱",
+    name: "ReadySet",
     platforms: [
         .iOS("26.0")
     ],
     products: [
         .iOSApplication(
-            name: "나의 앱",
+            name: "ReadySet",
             targets: ["AppModule"],
             displayVersion: "1.0",
             bundleVersion: "1",

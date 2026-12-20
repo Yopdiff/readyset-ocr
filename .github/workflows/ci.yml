@@ -53,6 +53,13 @@ jobs:
           xcodebuild -version
           xcodebuild -list
         working-directory: ios/ReadySet.swiftpm
+      - name: Release build compiles (no developer screens)
+        working-directory: ios/ReadySet.swiftpm
+        run: |
+          SCHEME=$(xcodebuild -list -json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("workspace") or d.get("project"))["schemes"][0])')
+          xcodebuild build -scheme "$SCHEME" -configuration Release -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/release" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/release.log" 2>&1 \
+            || { grep -E "error:" "$RUNNER_TEMP/release.log" | sed 's/^/::error::/' | head -20; tail -40 "$RUNNER_TEMP/release.log"; exit 1; }
       - name: Build for the simulator (no signing)
         run: |
           set -o pipefail
