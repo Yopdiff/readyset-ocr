@@ -4,7 +4,7 @@ import Foundation
 import AlarmKit
 #endif
 
-/// 개발용: AlarmKit을 쓸 수 있는 환경인지 확인 (TODO: 출시 전 삭제)
+/// AlarmKit을 쓸 수 있는 환경인지 확인. 출시 빌드에도 필요해요: 알람 권한 설명 문구가 없으면 알람을 예약하지 않고 "사용 불가"로 알려요
 enum AlarmKitCheck {
     /// Playgrounds가 AlarmKit을 알고 있는지
     static var canImport: Bool {

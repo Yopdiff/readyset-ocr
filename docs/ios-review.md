@@ -70,7 +70,7 @@ Swift Playgrounds 앱은 폴더 안 파일을 전부 컴파일해서, 폴더를 
 5. **이름 비교 코드가 두 벌이에요.** `Logic/NameMatching.swift`는 `parser.js`의 이름 점수 계산을 Swift로 옮긴 거예요. 한쪽을 고치면 다른 쪽도 같이 고쳐야 해요.
 
 6. **출시 전에 지울 것:** `Dev/` 폴더 전체와 `AlarmKitCheck`. (Developer 메뉴는 이미 디버그 빌드에서만 보여요.)
-   앱 이름("나의 앱")과 아이콘도 Playgrounds 앱 설정에서 바꿔야 해요.
+   앱 이름은 이제 "ReadySet"이에요. 아이콘은 아직 임시(Playgrounds 앱 설정에서 바꿔요).
 
 7. **화면 테스트는 아직 없어요.** 계산·저장·알람 예약 로직은 `ios/Tests`에서 자동으로 테스트해요. 새 로직 파일을 테스트하려면 `ios/Package.swift`의 `sources`에 추가하세요.
 

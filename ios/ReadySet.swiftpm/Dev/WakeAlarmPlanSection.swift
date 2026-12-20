@@ -1,3 +1,5 @@
+#if DEBUG
+// 개발용 화면: 출시(Release) 빌드에는 들어가지 않아요
 import SwiftUI
 
 /// 개발용: Reminder test 화면에 계획된 알람 목록 보여주기 (TODO: 출시 전 삭제)
@@ -24,3 +26,4 @@ struct WakeAlarmPlanSection: View {
         }
     }
 }
+#endif

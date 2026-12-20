@@ -1,3 +1,5 @@
+#if DEBUG
+// 개발용 화면: 출시(Release) 빌드에는 들어가지 않아요
 import SwiftUI
 import UserNotifications
 
@@ -151,3 +153,4 @@ struct ReminderTestLinkRow: View {
         }
     }
 }
+#endif

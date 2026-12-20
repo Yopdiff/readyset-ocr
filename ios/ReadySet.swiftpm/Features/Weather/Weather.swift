@@ -955,7 +955,7 @@ final class WeatherStore: ObservableObject {
     // MARK: 리마인더 알림용
 
     /// 근무 리마인더 알림에 붙일 날씨 줄. 저장된 예보만 쓰고 요청은 하지 않아요.
-    /// 날씨 꺼짐·도시 미선택·처음 받는 중이면 nil (날씨 줄을 넣지 않음)
+    /// 날씨 꺼짐·도시 미선택·받는 중·근무가 멀거나 예보를 못 받았으면 nil (날씨 줄을 넣지 않음)
     func reminderText(for shift: Shift, now: Date = .now) -> String? {
         // 무료 사용자: 날씨 줄 없이 근무 알림만 (main과 같은 알림)
         guard PremiumAccess.shared.isUnlocked(.commuteWeather) else { return nil }
@@ -963,12 +963,9 @@ final class WeatherStore: ObservableObject {
             shift: shift, isEnabled: isEnabled, city: city, forecast: forecast,
             lastAttemptFailed: lastAttemptFailed, isFetching: isFetching, now: now)
         switch display {
-        case .hidden, .chooseCity, .checking:
+        case .hidden, .chooseCity, .checking, .later, .unavailable:
+            // 알림에는 지금 쓸모 있는 예보만 넣어요. "날씨는 곧 나와요" 같은 문구는 알림에 방해만 돼요
             return nil
-        case .later:
-            return CommuteDisplay.laterText
-        case .unavailable:
-            return CommuteDisplay.unavailableText
         case .legs(let toWork, let home, let advice):
             return [CommuteWeather.summaryLine(toWork: toWork, home: home), advice?.line]
                 .compactMap { $0 }
