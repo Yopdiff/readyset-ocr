@@ -173,7 +173,7 @@ struct WorkplaceCommuteView: View {
                 } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 15))
-                        .frame(width: 36, height: 36)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove bus, \(direction.title)")

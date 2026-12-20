@@ -40,9 +40,10 @@ struct DashboardView: View {
             // 모듈마다 Premium 잠금 확인 (무료 사용자: 제목 + 잠긴 카드)
             Group {
                 if premium.isUnlocked(.commuteWeather) {
-                    // 홈과 같은 기준: 아직 시작하지 않은 다음 근무
+                    // 일하는 중이거나 방금 끝났으면 그 근무 (퇴근길 날씨), 아니면 아직 시작하지 않은 다음 근무.
+                    // 버스 퇴근 탭과 같은 기준이에요.
                     ShiftWeatherSection(
-                        shift: ShiftSchedule.futureShifts(in: shifts, after: now).first,
+                        shift: BusPlanner.homeShift(in: shifts, now: now),
                         shifts: shifts,
                         now: now
                     )
@@ -193,7 +194,7 @@ struct ShiftWeatherSection: View {
                 statusText("\(title) · \(hour.time.formatted(.dateTime.hour()))")
                 HStack(spacing: 8) {
                     Text(CommuteWeather.icon(for: hour))
-                        .font(.system(size: 26))
+                        .font(AppFont.montserrat(26))
                         .accessibilityHidden(true)
                     if let t = hour.temperatureC {
                         Text("\(CommuteWeather.degrees(t))°C")
@@ -234,7 +235,7 @@ struct ShiftWeatherSection: View {
 
         return HStack(alignment: .top, spacing: 10) {
             Text(advice.emoji)
-                .font(.system(size: 18))
+                .font(AppFont.montserrat(18))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -279,7 +280,7 @@ struct ShiftWeatherSection: View {
             Button(action: refreshTapped) {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 28, height: 28)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -458,7 +459,7 @@ struct EarningsSection: View {
                     } label: {
                         Image(systemName: isHidden ? "eye.slash" : "eye")
                             .font(.system(size: 16, weight: .semibold))
-                            .frame(width: 36, height: 36)
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(isHidden ? "Show amounts" : "Hide amounts")
@@ -544,7 +545,7 @@ struct EarningsSection: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .semibold))
-                .frame(width: 36, height: 36)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
