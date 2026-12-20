@@ -21,7 +21,9 @@ enum AppFont {
         if UIFont(name: name, size: size) != nil {
             return .custom(name, size: size, relativeTo: style)
         } else {
-            return .system(size: size, weight: weight)
+            // Font.custom with a name that does not exist falls back to the system font AND still follows the
+            // user's text size setting; .system(size:) would stay a fixed size.
+            return .custom("SF Pro", size: size, relativeTo: style).weight(weight)
         }
     }
     
