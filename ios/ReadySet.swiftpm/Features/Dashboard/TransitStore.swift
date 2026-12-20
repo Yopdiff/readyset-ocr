@@ -125,67 +125,19 @@ final class TransitStore: ObservableObject {
     
     func savedTimetable(for trip: BusTrip) -> BusTimetable? { timetables[Self.key(trip)] }
 
+    /// 계산은 Logic/TransitAdvisor. 여기서는 저장된 시간표와 받는 중인지만 넘겨요
     func state(_ direction: TransitDirection, for shift: Shift?, now: Date) -> TransitState {
-        guard let shift else { return .noShift }
-        let workplace = shift.workplace
-        guard let trip = direction == .toWork ? workplace.commute.toWork : workplace.commute.home else {
-            return .setup(workplace)
-        }
-        guard let timetable = savedTimetable(for: trip) else {
-            return loading.contains(Self.key(trip)) ? .loading : .error
-        }
-        let answer = direction == .toWork
-            ? BusPlanner.toWork(shiftStart: shift.start, trip: trip, timetable: timetable, now: now)
-            : BusPlanner.home(shiftEnd: shift.end, trip: trip, timetable: timetable, now: now)
-        switch answer {
-        case .ride(let bus): return .ready(TransitPlan(direction, bus: bus, shift: shift, timetable: timetable))
-        case .noBus(let next):
-            // 맞는 버스가 방금 떠난 경우: 이미 그 버스를 탄 사람일 수도 있어요
-            if direction == .toWork, now > .distantPast,
-               case .ride(let left) = BusPlanner.toWork(shiftStart: shift.start, trip: trip, timetable: timetable, now: .distantPast) {
-                let late = next.map { " The next one gets you there at \($0.arrive.shortTimeText)." } ?? ""
-                return .noBus(workplace, title: "Your bus left at \(left.ride.departure.shortTimeText)",
-                              detail: "It arrives at \(left.arrive.shortTimeText).\(late)")
-            }
-            return .noBus(workplace, title: "No bus fits this shift",
-                          detail: Self.noBusText(direction, trip: trip, shift: shift, next: next))
-        case .notPublished: return .notPublished
-        case .stopsChanged: return .stopsChanged(workplace)
-        }
-    }
-
-    private static func noBusText(_ direction: TransitDirection, trip: BusTrip, shift: Shift, next: BusCommute?) -> String {
-        let when = direction == .toWork
-            ? "in time for your \(shift.start.shortTimeText) shift"
-            : "soon after your shift ends at \(shift.end.shortTimeText)"
-        let none = "No \(trip.vehicleName) \(when)."
-        guard let next else { return none }
-        return direction == .toWork
-            ? "\(none) The next one gets you there at \(next.arrive.shortTimeText)."
-            : "\(none) The next one leaves at \(next.ride.departure.shortTimeText)."
+        TransitAdvisor.state(direction, for: shift, now: now,
+                             timetable: { self.savedTimetable(for: $0) },
+                             isLoading: { self.loading.contains(Self.key($0)) })
     }
 
     /// 리마인더 알림의 버스 줄. 정해 둔 버스가 없거나 시간표를 모르면 nil
     /// - firesAt: 알림이 울리는 시각. 그때 이미 나갔어야 하는 버스는 적지 않아요
     func reminderText(for shift: Shift, firesAt: Date) -> String? {
         guard PremiumAccess.shared.isUnlocked(.transit) else { return nil }
-        var lines: [String] = []
-        switch state(.toWork, for: shift, now: .distantPast) {
-        case .ready(let plan) where plan.departure < firesAt: break
-        case .ready(let plan):
-            lines.append("\(plan.bus.trip.vehicleName) at \(plan.bus.ride.departure.shortTimeText). Leave by \(plan.departure.shortTimeText).")
-        case .noBus(_, _, let text):
-            lines.append(text)
-        default: break
-        }
-        // 퇴근 버스는 조심해야 할 때만: 막차이거나 아예 없을 때
-        switch state(.afterWork, for: shift, now: .distantPast) {
-        case .ready(let plan) where plan.bus.isLast:
-            lines.append("Only one bus home after your shift: \(plan.bus.ride.departure.shortTimeText).")
-        case .noBus(_, _, let text):
-            lines.append(text)
-        default: break
-        }
-        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+        return TransitAdvisor.reminderText(toWork: state(.toWork, for: shift, now: .distantPast),
+                                           afterWork: state(.afterWork, for: shift, now: .distantPast),
+                                           firesAt: firesAt)
     }
 }

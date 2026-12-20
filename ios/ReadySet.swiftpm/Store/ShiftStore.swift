@@ -81,13 +81,7 @@ final class ShiftStore: ObservableObject {
         self.workplaces = workplaceRecords
             .filter { !$0.isArchived }
             .map { Workplace(record: $0) }
-        self.shifts = shiftRecords.map { record in
-            // 직장 연결이 끊긴 근무도 버리지 않아요 (버리면 그 근무의 알람이 조용히 사라져요)
-            Shift(id: record.id,
-                  workplace: record.workplace.map { Workplace(record: $0) } ?? Self.unknownWorkplace,
-                  start: record.start, end: record.end,
-                  wakeUpAlarmOff: record.wakeUpAlarmOff, remindersOff: record.remindersOff)
-        }
+        self.shifts = shiftRecords.map { Shift(record: $0, orphanWorkplace: Self.unknownWorkplace) }
         self.alarmSettings = Self.loadAlarmSettings(from: defaults)
         
         scheduleReminderSync()    // 앱을 켤 때 한 번 맞추기
@@ -260,11 +254,7 @@ final class ShiftStore: ObservableObject {
         shifts.sort { $0.start < $1.start }
         
         if let record = shiftRecord(shift.id) {
-            record.start = shift.start
-            record.end = shift.end
-            record.workplace = existingOrNewRecord(for: shift.workplace)
-            record.wakeUpAlarmOff = shift.wakeUpAlarmOff
-            record.remindersOff = shift.remindersOff
+            record.update(from: shift, workplace: existingOrNewRecord(for: shift.workplace))
         }
         persist()
     }
@@ -284,17 +274,13 @@ final class ShiftStore: ObservableObject {
         guard let index = shifts.firstIndex(where: { $0.id == shiftID }) else { return }
         change(&shifts[index])
         if let record = shiftRecord(shiftID) {
-            record.wakeUpAlarmOff = shifts[index].wakeUpAlarmOff
-            record.remindersOff = shifts[index].remindersOff
+            record.update(from: shifts[index], workplace: record.workplace)
         }
         persist()
     }
     
     func deleteShift(_ id: UUID) {
-        shifts.removeAll { $0.id == id }
-        if let record = shiftRecord(id) {
-            context?.delete(record)
-        }
+        removeShiftWithoutSaving(id)
         persist()
     }
     

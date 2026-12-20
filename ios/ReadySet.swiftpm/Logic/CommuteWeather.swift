@@ -1,9 +1,9 @@
-import SwiftUI
-import CoreLocation
+import Foundation
 
 // 출퇴근 날씨 (Phase 1)
 // 데이터: Environment and Climate Change Canada(ECCC) GeoMet OGC API (무료, API 키 없음)
 // 주의: async 함수에는 private을 붙이지 않는다 (예전 ThunkCompileFailure 경험)
+// 이 파일은 순수 계산만 해요 (SwiftUI·CoreLocation·네트워크 없음). 요청은 WeatherStore.swift, 화면은 WeatherViews.swift
 
 // MARK: - 도시
 
@@ -80,25 +80,7 @@ enum ECCCWeatherAPI {
         URL(string: "\(baseURL)?f=json&lang=en&limit=2000&properties=name.en")
     }
 
-    static func fetchForecast(cityID: String) async throws -> CityForecast {
-        guard let url = forecastURL(cityID: cityID) else { throw URLError(.badURL) }
-        let data = try await download(url)
-        return try parseForecast(data, cityID: cityID, fetchedAt: .now)
-    }
-
-    static func fetchCities() async throws -> [WeatherCity] {
-        guard let url = cityListURL else { throw URLError(.badURL) }
-        let data = try await download(url)
-        return try parseCities(data)
-    }
-
-    static func download(_ url: URL) async throws -> Data {
-        let (data, response) = try await URLSession.shared.data(from: url)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw URLError(.badServerResponse)
-        }
-        return data
-    }
+    // 요청(fetchForecast·fetchCities)은 Features/Weather/WeatherStore.swift에 있어요
 
     // 너그러운 파싱: 모양이 달라도 그 값만 nil로 두고 넘어가요
 
@@ -532,6 +514,31 @@ enum CommuteDisplay: Equatable {
 }
 
 extension CommuteWeather {
+    /// 근무가 시작되기 이 시간 전부터 자동으로 받아요 (WeatherStore.lookAhead)
+    static let forecastLookAhead: TimeInterval = 36 * 3600
+
+    /// 지금 근무 중이거나 36시간 안에 시작하는 근무가 있는지 (WeatherStore.needsForecast)
+    static func needsForecast(shifts: [Shift], now: Date = .now) -> Bool {
+        shifts.contains { shift in
+            (shift.start <= now && now < shift.end)
+            || (shift.start > now && shift.start <= now.addingTimeInterval(forecastLookAhead))
+        }
+    }
+
+    /// 근무 리마인더 알림에 붙일 날씨 줄 (WeatherStore.reminderText가 표시 상태를 넘겨요)
+    /// 날씨 꺼짐·도시 미선택·받는 중·근무가 멀거나 예보를 못 받았으면 nil (날씨 줄을 넣지 않음)
+    static func reminderText(for display: CommuteDisplay) -> String? {
+        switch display {
+        case .hidden, .chooseCity, .checking, .later, .unavailable:
+            // 알림에는 지금 쓸모 있는 예보만 넣어요. "날씨는 곧 나와요" 같은 문구는 알림에 방해만 돼요
+            return nil
+        case .legs(let toWork, let home, let advice):
+            return [summaryLine(toWork: toWork, home: home), advice?.line]
+                .compactMap { $0 }
+                .joined(separator: "\n")
+        }
+    }
+
     /// 다음 근무(shift)와 저장된 예보로 표시 상태를 정해요. 저장값만 쓰고 요청은 하지 않아요.
     static func display(shift: Shift?, isEnabled: Bool, city: WeatherCity?, forecast: CityForecast?,
                         lastAttemptFailed: Bool, isFetching: Bool, now: Date = .now) -> CommuteDisplay {
@@ -550,7 +557,7 @@ extension CommuteWeather {
 
         if !hasAny {
             // 아직 자동 요청 범위(36시간) 밖인 근무: 실패 기록이 있어도 "나중에"로
-            if !WeatherStore.needsForecast(shifts: [shift], now: now) { return .later }
+            if !needsForecast(shifts: [shift], now: now) { return .later }
             if forecast == nil && isFetching { return .checking }
             switch (work, home) {
             case (.notYet, .notYet): return .later
@@ -607,121 +614,6 @@ extension CommuteWeather {
     }
 }
 
-// MARK: - 홈 화면 출퇴근 날씨 (NEXT SHIFT 카드 안, 알람·리마인더 줄과 같은 모양)
-
-struct CommuteWeatherRow: View {
-    let shift: Shift?            // 다음 근무 (없으면 nil)
-    let now: Date
-    var topPadding: CGFloat = 14
-    @ObservedObject var weather: WeatherStore = .shared
-    @ObservedObject private var premium = PremiumAccess.shared   // 무료 사용자에게는 날씨 줄을 보여 주지 않아요
-    @Environment(\.openTab) private var openTab   // 있으면 줄을 눌러 Dashboard로 이동
-
-    /// 특별한 안내가 없을 때 첫째 줄
-    private static let defaultTitle = "Commute weather"
-    /// 안내 이모지가 없을 때 왼쪽 아이콘
-    private static let defaultSymbol = "cloud.sun"
-
-    var body: some View {
-        // 저장된 예보만 읽어요. 화면을 다시 그려도 날씨를 요청하지 않아요.
-        let display = CommuteWeather.display(
-            shift: shift, isEnabled: weather.isEnabled, city: weather.city, forecast: weather.forecast,
-            lastAttemptFailed: weather.lastAttemptFailed, isFetching: weather.isFetching, now: now)
-
-        if display != .hidden, premium.isUnlocked(.commuteWeather) {
-            content(display)
-                .padding(.top, topPadding)
-        }
-    }
-
-    @ViewBuilder
-    private func content(_ display: CommuteDisplay) -> some View {
-        switch display {
-        case .hidden:
-            EmptyView()
-        case .chooseCity:
-            NavigationLink {
-                WeatherCityPickerView(weather: weather)
-            } label: {
-                row(emoji: nil, title: Self.defaultTitle, detail: "\(Self.noPeriod(CommuteDisplay.chooseCityText)) ›")
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens the city list")
-        case .checking:
-            row(emoji: nil, title: Self.defaultTitle, detail: CommuteDisplay.checkingText)
-        case .later:
-            row(emoji: nil, title: Self.defaultTitle, detail: CommuteDisplay.laterText)
-        case .unavailable:
-            linkedToDashboard(
-                row(emoji: nil, title: Self.defaultTitle, detail: CommuteDisplay.unavailableText))
-        case .legs(let toWork, let home, let advice):
-            linkedToDashboard(
-                row(emoji: advice?.emoji,
-                    title: advice?.text ?? Self.defaultTitle,
-                    detail: CommuteWeather.summaryLine(toWork: toWork, home: home),
-                    spokenDetail: "\(CommuteWeather.spokenLine("To work", toWork)). \(CommuteWeather.spokenLine("After work", home))"))
-        }
-    }
-
-    /// 탭이 있으면(앱 안) 줄 전체를 눌러 Dashboard로 이동, 오른쪽에 chevron.
-    /// 탭이 없는 곳(Dev 화면 등)에서는 그냥 줄만 보여요.
-    @ViewBuilder
-    private func linkedToDashboard(_ row: some View) -> some View {
-        if let openTab {
-            Button {
-                openTab(.dashboard)
-            } label: {
-                HStack(spacing: 8) {
-                    row
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .accessibilityHidden(true)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens weather details on Dashboard")
-        } else {
-            row
-        }
-    }
-
-    /// 홈 화면 줄에서는 끝의 마침표를 빼요 ("Bring a warm jacket." → "Bring a warm jacket"). 알림 문장은 그대로
-    private static func noPeriod(_ text: String) -> String {
-        text.hasSuffix(".") ? String(text.dropLast()) : text
-    }
-
-    /// AlarmInfoRow와 같은 크기·정렬·글꼴: 왼쪽 아이콘(28pt 칸) + 두 줄
-    private func row(emoji: String?, title: String, detail: String, spokenDetail: String? = nil) -> some View {
-        HStack(spacing: 14) {
-            Group {
-                if let emoji {
-                    Text(emoji)
-                } else {
-                    Image(systemName: Self.defaultSymbol)
-                }
-            }
-            .font(.system(size: 20))
-            .frame(width: 28)
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(Self.noPeriod(title))
-                    .font(AppFont.montserrat(15, .bold, relativeTo: .body))
-                Text(Self.noPeriod(detail))
-                    .font(AppFont.montserrat(11, relativeTo: .caption))
-                    .foregroundStyle(AppColor.primary.opacity(0.7))
-            }
-            .fixedSize(horizontal: false, vertical: true)   // 작은 화면·큰 글씨에서는 잘리지 않고 줄바꿈
-
-            Spacer(minLength: 8)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title). \(spokenDetail ?? detail)")
-    }
-}
-
 // MARK: - 미리보기용 Calgary 예보 (실제 데이터 아님)
 
 extension CityForecast {
@@ -748,11 +640,6 @@ extension CityForecast {
             return (-4, nil, 10, "Mainly sunny", 1)
         }
     }
-}
-
-private func previewShift(startIn hours: Double, length: Double = 8) -> Shift {
-    let start = Date.now.addingTimeInterval(hours * 3600)
-    return Shift(workplace: SampleData.cafe, start: start, end: start.addingTimeInterval(length * 3600))
 }
 
 // MARK: - 개발용: 가짜 예보로 만든 안내 문장 예시 (Settings > Developer > Reminder test)
@@ -789,510 +676,5 @@ extension CommuteWeather {
         return cases.map { name, work, home in
             CommuteAdviceSample(id: name, line: advice(toWork: work, home: home)?.line ?? "No advice")
         }
-    }
-}
-
-// MARK: - 날씨 저장소 (설정 + 도시별 캐시 + 요청 규칙)
-
-@MainActor
-final class WeatherStore: ObservableObject {
-    static let shared = WeatherStore()
-
-    /// 근무가 시작되기 이 시간 전부터 자동으로 받아요
-    nonisolated static let lookAhead: TimeInterval = 36 * 3600
-    /// 마지막 요청 뒤 이 시간 안에는 다시 요청하지 않아요 (수동 새로고침, 실패 후 재시도 포함)
-    nonisolated static let minInterval: TimeInterval = 10 * 60
-
-    @Published private(set) var isEnabled: Bool
-    @Published private(set) var city: WeatherCity?
-    @Published private(set) var forecast: CityForecast?       // 고른 도시의 저장된 예보
-    @Published private(set) var lastAttemptFailed = false      // 고른 도시의 마지막 요청 실패 여부
-    @Published private(set) var isFetching = false
-
-    /// 도시 목록 (도시 선택 화면을 열 때만 받아요)
-    @Published private(set) var cities: [WeatherCity] = []
-    @Published private(set) var isLoadingCities = false
-    @Published private(set) var citiesFailed = false
-
-    private let defaults: UserDefaults?        // nil이면 저장 안 함 (미리보기)
-    private var fetchTask: Task<Void, Never>?  // 동시에 여러 번 불려도 요청은 하나만
-
-    private enum Key {
-        static let enabled = "weather.enabled"
-        static let city = "weather.city"
-        static func forecast(_ id: String) -> String { "weather.forecast.\(id)" }
-        static func lastAttempt(_ id: String) -> String { "weather.lastAttempt.\(id)" }
-        static func lastFailed(_ id: String) -> String { "weather.lastFailed.\(id)" }
-    }
-
-    init(defaults: UserDefaults? = .standard) {
-        self.defaults = defaults
-        // 기본값은 켜짐. 도시는 미리 고르지 않아요.
-        isEnabled = defaults?.object(forKey: Key.enabled) as? Bool ?? true
-        if let data = defaults?.data(forKey: Key.city) {
-            city = try? JSONDecoder().decode(WeatherCity.self, from: data)
-        }
-        loadCache()
-    }
-
-    // MARK: 설정
-
-    func setEnabled(_ enabled: Bool, shifts: [Shift]) {
-        isEnabled = enabled
-        defaults?.set(enabled, forKey: Key.enabled)
-        if enabled { refreshIfNeeded(shifts: shifts) }
-    }
-
-    func setCity(_ newCity: WeatherCity, shifts: [Shift]) {
-        guard newCity != city else { return }
-        city = newCity
-        if let data = try? JSONEncoder().encode(newCity) {
-            defaults?.set(data, forKey: Key.city)
-        }
-        // 이전 도시의 요청 결과는 무시하고, 새 도시의 저장된 예보만 보여 줘요
-        fetchTask?.cancel()
-        fetchTask = nil
-        isFetching = false
-        loadCache()
-        refreshIfNeeded(shifts: shifts)
-    }
-
-    /// 날씨 설정·도시·저장된 예보를 모두 지워요 (Settings > Developer > Erase all data)
-    func eraseAll() {
-        fetchTask?.cancel()
-        fetchTask = nil
-        isFetching = false
-        if let defaults {
-            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("weather.") {
-                defaults.removeObject(forKey: key)
-            }
-        }
-        isEnabled = true
-        city = nil
-        loadCache()
-    }
-
-    // MARK: 요청 규칙
-
-    /// 지금 근무 중이거나 36시간 안에 시작하는 근무가 있는지
-    nonisolated static func needsForecast(shifts: [Shift], now: Date = .now) -> Bool {
-        shifts.contains { shift in
-            (shift.start <= now && now < shift.end)
-            || (shift.start > now && shift.start <= now.addingTimeInterval(lookAhead))
-        }
-    }
-
-    /// 앱 시작·복귀, 근무 변경, 도시 변경, 날씨 켜기, 수동 새로고침에서 불러요.
-    /// 조건이 맞지 않으면 아무 요청도 하지 않아요.
-    func refreshIfNeeded(shifts: [Shift], now: Date = .now) {
-        guard defaults != nil,                       // 미리보기는 요청 안 함
-              PremiumAccess.shared.isUnlocked(.commuteWeather),   // 무료 사용자는 날씨를 요청하지 않아요
-              isEnabled,
-              let city,
-              Self.needsForecast(shifts: shifts, now: now),
-              fetchTask == nil
-        else { return }
-        if let last = defaults?.object(forKey: Key.lastAttempt(city.id)) as? Date,
-           now.timeIntervalSince(last) < Self.minInterval {
-            return
-        }
-        defaults?.set(now, forKey: Key.lastAttempt(city.id))
-        isFetching = true
-        let cityID = city.id
-        fetchTask = Task { [weak self] in
-            await self?.fetch(cityID: cityID)
-        }
-    }
-
-    /// 10분 규칙 때문에 아직 다시 요청할 수 없으면, 다시 요청할 수 있는 시각. 지금 가능하면 nil
-    /// (Dashboard 새로고침 버튼용. 요청 규칙은 refreshIfNeeded 그대로예요)
-    func nextRefreshDate(now: Date = .now) -> Date? {
-        guard let city,
-              let last = defaults?.object(forKey: Key.lastAttempt(city.id)) as? Date
-        else { return nil }
-        let next = last.addingTimeInterval(Self.minInterval)
-        return next > now ? next : nil
-    }
-
-    func fetch(cityID: String) async {
-        do {
-            let result = try await ECCCWeatherAPI.fetchForecast(cityID: cityID)
-            guard !Task.isCancelled, city?.id == cityID else { return }
-            forecast = result
-            lastAttemptFailed = false
-            if let data = try? JSONEncoder().encode(result) {
-                defaults?.set(data, forKey: Key.forecast(cityID))
-            }
-            defaults?.set(false, forKey: Key.lastFailed(cityID))
-            // 새 예보가 오면 ContentView가 아직 울리지 않은 리마인더를 다시 예약해요
-        } catch {
-            guard !Task.isCancelled, city?.id == cityID else { return }
-            // 실패해도 저장된 예보는 그대로 둬요
-            lastAttemptFailed = true
-            defaults?.set(true, forKey: Key.lastFailed(cityID))
-        }
-        isFetching = false
-        fetchTask = nil
-    }
-
-    /// 고른 도시의 저장된 예보 불러오기 (다른 도시 예보는 절대 섞지 않음)
-    private func loadCache() {
-        guard let city else {
-            forecast = nil
-            lastAttemptFailed = false
-            return
-        }
-        if let data = defaults?.data(forKey: Key.forecast(city.id)),
-           let saved = try? JSONDecoder().decode(CityForecast.self, from: data),
-           saved.cityID == city.id {
-            forecast = saved
-        } else {
-            forecast = nil
-        }
-        lastAttemptFailed = defaults?.bool(forKey: Key.lastFailed(city.id)) ?? false
-    }
-
-    // MARK: 리마인더 알림용
-
-    /// 근무 리마인더 알림에 붙일 날씨 줄. 저장된 예보만 쓰고 요청은 하지 않아요.
-    /// 날씨 꺼짐·도시 미선택·받는 중·근무가 멀거나 예보를 못 받았으면 nil (날씨 줄을 넣지 않음)
-    func reminderText(for shift: Shift, now: Date = .now) -> String? {
-        // 무료 사용자: 날씨 줄 없이 근무 알림만 (main과 같은 알림)
-        guard PremiumAccess.shared.isUnlocked(.commuteWeather) else { return nil }
-        let display = CommuteWeather.display(
-            shift: shift, isEnabled: isEnabled, city: city, forecast: forecast,
-            lastAttemptFailed: lastAttemptFailed, isFetching: isFetching, now: now)
-        switch display {
-        case .hidden, .chooseCity, .checking, .later, .unavailable:
-            // 알림에는 지금 쓸모 있는 예보만 넣어요. "날씨는 곧 나와요" 같은 문구는 알림에 방해만 돼요
-            return nil
-        case .legs(let toWork, let home, let advice):
-            return [CommuteWeather.summaryLine(toWork: toWork, home: home), advice?.line]
-                .compactMap { $0 }
-                .joined(separator: "\n")
-        }
-    }
-
-    // MARK: 도시 목록
-
-    func loadCitiesIfNeeded() async {
-        guard cities.isEmpty, !isLoadingCities else { return }
-        isLoadingCities = true
-        citiesFailed = false
-        do {
-            cities = try await ECCCWeatherAPI.fetchCities()
-        } catch {
-            citiesFailed = true
-        }
-        isLoadingCities = false
-    }
-}
-
-// MARK: - Settings > Weather 화면
-
-struct WeatherSettingsView: View {
-    @ObservedObject var weather: WeatherStore = .shared
-    @ObservedObject private var premium = PremiumAccess.shared
-    @EnvironmentObject private var store: ShiftStore
-
-    /// 저장된 예보 상태 (기기 시간대): "Updated 3:40 PM"
-    private var statusText: String? {
-        guard weather.city != nil else { return nil }
-        if weather.isFetching { return "Updating forecast…" }
-        var parts: [String] = []
-        if let forecast = weather.forecast {
-            parts.append("Updated \(forecast.fetchedAt.formatted(date: .abbreviated, time: .shortened))")
-        }
-        if weather.lastAttemptFailed {
-            parts.append("Couldn't update the forecast")
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Weather")
-                    .font(AppFont.montserrat(28, .bold, relativeTo: .largeTitle))
-                    .padding(.top, 8)
-
-                if !premium.isUnlocked(.commuteWeather) {
-                    // 무료 사용자: 잠금 안내만 (날씨 설정·요청 없음)
-                    PremiumLockedCard(title: "Commute weather")
-                        .padding(.top, 24)
-                } else {
-                    Toggle(isOn: Binding(
-                        get: { weather.isEnabled },
-                        set: { weather.setEnabled($0, shifts: store.shifts) }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Commute weather")
-                                .font(AppFont.montserrat(16, .semibold, relativeTo: .headline))
-                            Text("See the forecast for your trip to work and home.")
-                                .font(AppFont.montserrat(12, relativeTo: .footnote))
-                                .foregroundStyle(AppColor.primary.opacity(0.7))
-                        }
-                    }
-                    .tint(AppColor.primary)
-                    .padding(16)
-                    .background(AppColor.muted.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
-                    .padding(.top, 24)
-
-                    if weather.isEnabled {
-                        NavigationLink {
-                            WeatherCityPickerView(weather: weather)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("City")
-                                        .font(AppFont.montserrat(14, .semibold, relativeTo: .subheadline))
-                                    Text(weather.city?.displayName ?? "Choose a city")
-                                        .font(AppFont.montserrat(11, relativeTo: .caption))
-                                        .foregroundStyle(AppColor.primary.opacity(0.7))
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 14, weight: .semibold))
-                            }
-                            .padding(16)
-                            .contentShape(Rectangle())
-                            .cardStyle()
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.top, 20)
-
-                        if let status = statusText {
-                            Text(status)
-                                .font(AppFont.montserrat(11, relativeTo: .caption))
-                                .foregroundStyle(AppColor.primary.opacity(0.7))
-                                .padding(.top, 8)
-                        }
-                    }
-
-                    SettingsNote(text: "Forecasts are checked only when you have a shift within the next 36 hours.")
-                        .padding(.top, 12)
-                }
-
-                Text(ECCCWeatherAPI.sourceText)
-                    .font(AppFont.montserrat(11, relativeTo: .caption))
-                    .foregroundStyle(AppColor.primary.opacity(0.6))
-                    .padding(.top, 24)
-            }
-            .foregroundStyle(AppColor.primary)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 24)
-        }
-        .background(AppColor.background)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-    }
-}
-
-// MARK: - 도시 선택 (검색 가능)
-
-struct WeatherCityPickerView: View {
-    @ObservedObject var weather: WeatherStore
-    @EnvironmentObject private var store: ShiftStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-    @State private var location = OneTimeLocation()
-    @State private var isLocating = false
-    @State private var locationMessage: String?
-
-    /// 이 거리 안에 ECCC 도시가 없으면 직접 고르게 안내해요
-    static let nearestCityLimitKm: Double = 150
-
-    private var results: [WeatherCity] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return weather.cities }
-        return weather.cities.filter {
-            $0.name.localizedCaseInsensitiveContains(q) || $0.displayName.localizedCaseInsensitiveContains(q)
-        }
-    }
-
-    var body: some View {
-        Group {
-            if weather.isLoadingCities && weather.cities.isEmpty {
-                ProgressView("Loading cities…")
-                    .font(AppFont.montserrat(13, relativeTo: .subheadline))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if weather.citiesFailed && weather.cities.isEmpty {
-                VStack(spacing: 12) {
-                    Text("Couldn't load the city list. Check your connection and try again.")
-                        .font(AppFont.montserrat(13, relativeTo: .subheadline))
-                        .multilineTextAlignment(.center)
-                    Button("Try again") {
-                        Task { await weather.loadCitiesIfNeeded() }
-                    }
-                    .font(AppFont.montserrat(13, .semibold, relativeTo: .subheadline))
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List {
-                    // 지금 위치로 고르기 (버튼을 누를 때만 위치 권한을 물어요)
-                    Section {
-                        Button {
-                            Task { await useCurrentLocation() }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "location.fill")
-                                    .font(.system(size: 14, weight: .semibold))
-                                Text(isLocating ? "Finding your location…" : "Use my current location")
-                                    .font(AppFont.montserrat(14, .semibold, relativeTo: .body))
-                                Spacer()
-                                if isLocating {
-                                    ProgressView()
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isLocating)
-
-                        if let locationMessage {
-                            Text(locationMessage)
-                                .font(AppFont.montserrat(12, relativeTo: .footnote))
-                                .foregroundStyle(AppColor.primary.opacity(0.7))
-                        }
-                    }
-
-                    Section {
-                        ForEach(results) { city in
-                            Button {
-                                weather.setCity(city, shifts: store.shifts)
-                                dismiss()
-                            } label: {
-                                HStack {
-                                    Text(city.displayName)
-                                        .font(AppFont.montserrat(14, relativeTo: .body))
-                                    Spacer()
-                                    if city.id == weather.city?.id {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 14, weight: .semibold))
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .listStyle(.plain)
-                .searchable(text: $query, prompt: "Search cities")
-            }
-        }
-        .foregroundStyle(AppColor.primary)
-        .navigationTitle("Choose a city")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
-        .safeAreaInset(edge: .bottom) {
-            Text(ECCCWeatherAPI.sourceText)
-                .font(AppFont.montserrat(10, relativeTo: .caption2))
-                .foregroundStyle(AppColor.primary.opacity(0.6))
-                .padding(8)
-                .frame(maxWidth: .infinity)
-                .background(AppColor.background)
-        }
-        .task { await weather.loadCitiesIfNeeded() }
-    }
-
-    /// 위치를 한 번 받아 가장 가까운 ECCC 도시를 골라요. 위치는 저장하지도, 서버로 보내지도 않아요.
-    @MainActor
-    func useCurrentLocation() async {
-        isLocating = true
-        locationMessage = nil
-        do {
-            let here = try await location.request()
-            if let city = Self.nearestCity(to: here, in: weather.cities, withinKm: Self.nearestCityLimitKm) {
-                isLocating = false
-                weather.setCity(city, shifts: store.shifts)
-                dismiss()
-                return
-            }
-            locationMessage = "No forecast city found near you. Choose one from the list."
-        } catch OneTimeLocation.Failure.denied {
-            locationMessage = "Location access is off. Choose a city from the list, or turn on location in Settings."
-        } catch {
-            locationMessage = "Couldn't get your location. Choose a city from the list."
-        }
-        isLocating = false
-    }
-
-    /// 좌표가 있는 도시 중 가장 가까운 곳 (limit km 안에서만)
-    static func nearestCity(to location: CLLocation, in cities: [WeatherCity], withinKm limit: Double) -> WeatherCity? {
-        let nearest = cities
-            .compactMap { city -> (city: WeatherCity, meters: CLLocationDistance)? in
-                guard let lat = city.latitude, let lon = city.longitude else { return nil }
-                return (city, location.distance(from: CLLocation(latitude: lat, longitude: lon)))
-            }
-            .min { $0.meters < $1.meters }
-        guard let nearest, nearest.meters <= limit * 1000 else { return nil }
-        return nearest.city
-    }
-}
-
-// MARK: - 현재 위치 한 번 받기 (추적하지 않음)
-
-/// 버튼을 눌렀을 때만 위치를 한 번 받아요. 계속 추적하거나 백그라운드에서 받지 않아요.
-final class OneTimeLocation: NSObject, CLLocationManagerDelegate, @unchecked Sendable {
-    enum Failure: Error {
-        case denied          // 위치 권한 거절·제한
-        case notConfigured   // 앱에 위치 권한 설명 문구가 없음 (Playgrounds 기능에 추가 필요)
-        case unavailable     // 위치를 받지 못함
-    }
-
-    private let manager = CLLocationManager()
-    private var continuation: CheckedContinuation<CLLocation, Error>?
-
-    @MainActor
-    func request() async throws -> CLLocation {
-        // 설명 문구가 없으면 iOS가 권한 창을 띄우지 않아 기다리기만 하게 돼요
-        guard Bundle.main.object(forInfoDictionaryKey: "NSLocationWhenInUseUsageDescription") != nil else {
-            throw Failure.notConfigured
-        }
-        switch manager.authorizationStatus {
-        case .denied, .restricted:
-            throw Failure.denied
-        default:
-            break
-        }
-        continuation?.resume(throwing: Failure.unavailable)   // 이전 요청이 남아 있으면 정리
-        manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyKilometer   // 도시를 고르는 데는 대략적인 위치면 충분해요
-        return try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
-            if manager.authorizationStatus == .notDetermined {
-                manager.requestWhenInUseAuthorization()   // 대답은 locationManagerDidChangeAuthorization으로 와요
-            } else {
-                manager.requestLocation()
-            }
-        }
-    }
-
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        guard continuation != nil else { return }
-        switch manager.authorizationStatus {
-        case .authorizedWhenInUse, .authorizedAlways:
-            manager.requestLocation()
-        case .denied, .restricted:
-            finish(.failure(Failure.denied))
-        default:
-            break   // 아직 대답하지 않음
-        }
-    }
-
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let location = locations.last else { return }
-        finish(.success(location))
-    }
-
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        finish(.failure(Failure.unavailable))
-    }
-
-    private func finish(_ result: Result<CLLocation, Error>) {
-        continuation?.resume(with: result)
-        continuation = nil
     }
 }

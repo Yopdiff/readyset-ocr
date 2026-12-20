@@ -103,6 +103,25 @@ final class ShiftRecord {
         self.wakeUpAlarmOff = shift.wakeUpAlarmOff
         self.remindersOff = shift.remindersOff
     }
+    
+    /// 화면용 근무의 값을 이 기록에 덮어써요. Shift에 항목을 더하면 여기 한 곳만 고치면 돼요 (init과 같이).
+    func update(from shift: Shift, workplace: WorkplaceRecord?) {
+        start = shift.start
+        end = shift.end
+        self.workplace = workplace
+        wakeUpAlarmOff = shift.wakeUpAlarmOff
+        remindersOff = shift.remindersOff
+    }
+}
+
+/// 저장된 근무 → 화면용 Shift. 직장 연결이 끊긴 근무도 버리지 않아요 (버리면 그 근무의 알람이 조용히 사라져요)
+extension Shift {
+    init(record: ShiftRecord, orphanWorkplace: Workplace) {
+        self.init(id: record.id,
+                  workplace: record.workplace.map { Workplace(record: $0) } ?? orphanWorkplace,
+                  start: record.start, end: record.end,
+                  wakeUpAlarmOff: record.wakeUpAlarmOff, remindersOff: record.remindersOff)
+    }
 }
 
 /// 저장된 직장 → 화면용 Workplace
