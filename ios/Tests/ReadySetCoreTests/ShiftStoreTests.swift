@@ -148,6 +148,61 @@ final class ShiftStoreTests: XCTestCase {
         await store.waitForSync()
     }
     
+    func testReplacingKeepsTheTurnedOffAlarmOfTheSameShiftNotOfTheSameDay() async throws {
+        let store = try openStore()
+        let a = store.addWorkplace(name: "A", nameOnSchedule: "")
+        let morning = shift(at(2027, 3, 1, 6), hours: 4, at: a, alarmOff: true, remindersOff: true)
+        let evening = shift(at(2027, 3, 1, 16), hours: 4, at: a)
+        store.addShifts([morning, evening])
+        
+        // the same week uploaded again: morning (alarm off) and evening (alarm on) must keep their own settings
+        let range = DateInterval(start: at(2027, 3, 1), end: at(2027, 3, 2))
+        store.replaceShifts(of: a.id, in: range, with: [shift(at(2027, 3, 1, 6), hours: 4, at: a), shift(at(2027, 3, 1, 16), hours: 4, at: a)])
+        let byStart = Dictionary(uniqueKeysWithValues: store.shifts.map { ($0.start, $0) })
+        XCTAssertEqual(byStart[at(2027, 3, 1, 6)]?.wakeUpAlarmOff, true)
+        XCTAssertEqual(byStart[at(2027, 3, 1, 6)]?.remindersOff, true)
+        XCTAssertEqual(byStart[at(2027, 3, 1, 16)]?.wakeUpAlarmOff, false, "the evening alarm must still ring")
+        XCTAssertEqual(byStart[at(2027, 3, 1, 16)]?.remindersOff, false)
+        await store.waitForSync()
+    }
+    
+    func testAShiftThatMovedKeepsItsSettingOnlyWhenItIsTheOnlyOneThatDay() async throws {
+        let store = try openStore()
+        let a = store.addWorkplace(name: "A", nameOnSchedule: "")
+        let range = DateInterval(start: at(2027, 3, 1), end: at(2027, 3, 3))
+        // Monday: one shift, alarm off; Tuesday: two shifts, the first one has the alarm off
+        store.addShifts([shift(at(2027, 3, 1, 9), at: a, alarmOff: true),
+                         shift(at(2027, 3, 2, 6), hours: 4, at: a, alarmOff: true), shift(at(2027, 3, 2, 16), hours: 4, at: a)])
+        store.replaceShifts(of: a.id, in: range, with: [
+            shift(at(2027, 3, 1, 9, 30), at: a),
+            shift(at(2027, 3, 2, 7), hours: 4, at: a), shift(at(2027, 3, 2, 17), hours: 4, at: a)])
+        let byStart = Dictionary(uniqueKeysWithValues: store.shifts.map { ($0.start, $0) })
+        XCTAssertEqual(byStart[at(2027, 3, 1, 9, 30)]?.wakeUpAlarmOff, true, "one shift before, one after: same shift, moved 30 minutes")
+        XCTAssertEqual(byStart[at(2027, 3, 2, 7)]?.wakeUpAlarmOff, false, "two shifts that day: no guessing, the alarm stays on")
+        XCTAssertEqual(byStart[at(2027, 3, 2, 17)]?.wakeUpAlarmOff, false)
+        await store.waitForSync()
+    }
+    
+    func testTheSameShiftTwiceInOneBatchIsSavedOnce() async throws {
+        let store = try openStore()
+        let a = store.addWorkplace(name: "A", nameOnSchedule: "")
+        XCTAssertEqual(store.addShifts([shift(at(2027, 3, 1, 9), at: a), shift(at(2027, 3, 1, 9), at: a), shift(at(2027, 3, 1, 17), at: a)]), 2)
+        XCTAssertEqual(store.shifts.count, 2)
+        XCTAssertEqual(store.addShifts([shift(at(2027, 3, 1, 9), at: a)]), 0, "and not again later")
+        await store.waitForSync()
+    }
+    
+    func testShiftsWithoutAWorkplaceShareOneWorkplace() async throws {
+        let box = try container()
+        box.mainContext.insert(ShiftRecord(from: shift(at(2027, 3, 1, 9)), workplace: nil))
+        box.mainContext.insert(ShiftRecord(from: shift(at(2027, 3, 2, 9)), workplace: nil))
+        try box.mainContext.save()
+        let store = try ShiftStore(container: box, syncer: syncer, defaults: defaults)
+        XCTAssertEqual(Set(store.shifts.map(\.workplace.id)).count, 1)
+        XCTAssertEqual(store.shifts.first?.workplace.id, ShiftStore.unknownWorkplace.id)
+        await store.waitForSync()
+    }
+    
     func testDeletingAWorkplaceCanKeepOrDeleteItsFutureShifts() async throws {
         let store = try openStore()
         let now = at(2027, 3, 2)
