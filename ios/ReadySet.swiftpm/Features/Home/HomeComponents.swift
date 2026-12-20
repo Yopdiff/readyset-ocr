@@ -14,7 +14,7 @@ struct HomeHeader: View {
                     Text("Today")
                         .font(AppFont.montserrat(28, .bold, relativeTo: .largeTitle))
                     Text(isDayOff ? "🌲" : "💼")
-                        .font(.system(size: 26))
+                        .font(AppFont.montserrat(26))
                         .accessibilityLabel(isDayOff ? "Day off" : "Work day")
                 }
                 Text(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
